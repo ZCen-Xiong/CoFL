@@ -33,6 +33,7 @@ class EndpointFlowConfig:
     max_lookahead_m: float = 1.2
     monotonic_shrink: bool = True
     half_fov_rad: float = np.pi/4
+    require_perpendicular: bool = True
 
     def __post_init__(self):
         numbers = [self.period_s,self.integration_dt_s,self.horizon_s,self.speed_m_s,
@@ -80,7 +81,7 @@ class EndpointFlowPlanner:
         if not np.isfinite(vector).all() or norm<1e-8:
             return None
         angle = np.rad2deg(np.arccos(np.clip(np.dot(vector,chord)/norm,-1,1)))
-        return float(angle) if 85-1e-7<=angle<=95+1e-7 else None
+        return float(angle) if not self.config.require_perpendicular or 85-1e-7<=angle<=95+1e-7 else None
 
     def _integrate(self, pair, field, free):
         cfg = self.config
@@ -185,7 +186,9 @@ class EndpointFlowPlanner:
             vectors=field(center[ids]);chord=pairs[ids,0]-pairs[ids,1]
             norm=np.linalg.norm(vectors,axis=1)*w[ids]
             angles=np.rad2deg(np.arccos(np.clip(np.sum(vectors*chord,axis=1)/np.maximum(norm,1e-12),-1,1)))
-            for j in np.flatnonzero(clear&np.isfinite(angles)&(norm>1e-8)&(angles>=85)&(angles<=95)):
+            angle_valid=np.isfinite(angles)&(norm>1e-8)
+            if cfg.require_perpendicular:angle_valid&=(angles>=85)&(angles<=95)
+            for j in np.flatnonzero(clear&angle_valid):
                 k=ids[j];candidates.append((cost[k],pairs[k],float(angles[j])))
         for _,pair,angle in sorted(candidates,key=lambda a:a[0]):
             trajectory=self._integrate(pair,field,free)

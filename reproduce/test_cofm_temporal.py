@@ -87,6 +87,26 @@ def test_no_false_success_if_chord_crosses_obstacle():
     assert result['status']=='no_feasible_pair'
 
 
+def test_disable_angle_gate_allows_oblique_pair_and_preserves_A_join():
+    normal=np.array([-np.sin(np.deg2rad(50)),np.cos(np.deg2rad(50))])
+    corridor=lambda p:abs((np.asarray(p)-[.65,0.])@normal)<.08
+    strict=EndpointFlowPlanner().plan(np.zeros(2),0.,.82,0.,constant_field,corridor)
+    assert strict['status']=='no_feasible_pair'
+    planner=EndpointFlowPlanner(replace(EndpointFlowConfig(),require_perpendicular=False))
+    first=planner.plan(np.zeros(2),0.,.82,0.,constant_field,corridor)
+    assert first['status']=='ok' and not 85<=first['perpendicular_deg']<=95
+    # A short greedy reference may lack enough old horizon for a C1 join. Isolate
+    # the angle check with a known valid 0.5s oblique, constant-velocity reference.
+    tangent=np.array([np.cos(np.deg2rad(50)),np.sin(np.deg2rad(50))])
+    pair=np.array([.65,0.])+np.array([.41,-.41])[:,None]*tangent
+    planner.previous=pair[None]+np.arange(26)[:,None,None]*.02*np.array([.2,0.])
+    planner.timestamp=0.
+    second=planner.plan(np.array([.04,0.]),0.,.82,.2,constant_field,corridor)
+    assert second['status']=='ok'
+    assert second['join_position_error_m']<1e-10
+    assert second['join_endpoint_velocity_error_m_s']<1e-10
+
+
 def test_converging_streams_shrink_and_remain_continuous_across_02s_frames():
     planner=EndpointFlowPlanner()
     field=lambda p:np.stack((np.ones(np.asarray(p).shape[:-1]),-.5*np.asarray(p)[...,1]),-1)

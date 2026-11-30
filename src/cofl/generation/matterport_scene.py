@@ -18,6 +18,7 @@ def main(argv=None):
     p.add_argument('--crop-habitat', type=float, nargs=4, metavar=('XMIN','XMAX','ZMIN','ZMAX'),
                    help='Optional room bounds in Habitat horizontal X/Z coordinates')
     p.add_argument('--habitat-python',type=Path,required=True)
+    p.add_argument('--navmesh-cache',type=Path,help='Reuse a matching point-agent navmesh across room crops')
     p.add_argument('--output',type=Path,required=True)
     a=p.parse_args(argv)
     if not a.scene.is_file():raise FileNotFoundError(a.scene)
@@ -28,6 +29,7 @@ def main(argv=None):
          '--floor',str(a.floor_y),'--height',str(a.height),'--resolution',str(a.resolution),
          '--floor-tolerance',str(a.floor_tolerance)]
     if a.scene_dataset:cmd.extend(['--scene-dataset',str(a.scene_dataset.resolve())])
+    if a.navmesh_cache:cmd.extend(['--navmesh-cache',str(a.navmesh_cache.resolve())])
     if a.crop_habitat:cmd.extend(['--crop-habitat',*map(str,a.crop_habitat)])
     result=subprocess.run(cmd,capture_output=True,text=True,timeout=180)
     (a.output/'import.log').write_text(result.stdout+result.stderr)

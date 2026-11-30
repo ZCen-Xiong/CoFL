@@ -1,0 +1,107 @@
+{
+  "status": "research_complete_all_declared_tests_verified",
+  "total_budget_bytes": 50000000000,
+  "scenes_target": 20,
+  "train_scenes": 14,
+  "validation_scenes": 3,
+  "test_scenes": 3,
+  "routes_per_scene": 32,
+  "frames_per_route": 32,
+  "total_routes_target": 640,
+  "total_frames_target": 20480,
+  "budgets_bytes": {
+    "assets": 10000000000,
+    "generated_data": 32000000000,
+    "models_logs": 3000000000,
+    "temporary_downloads": 5000000000
+  },
+  "existing_scene_retention_proposal": "artifacts/cof-m/scale-a-20261124/experiment/quality-retention-proposal.json",
+  "split": "disjoint buildings; training and validation must never share the same MP3D house",
+  "priority_width_m": [
+    0.65,
+    0.85
+  ],
+  "secondary_width_m": [
+    0.85,
+    1.1
+  ],
+  "camera_height_above_floor_m": 0.2,
+  "caveat": "20 qualifying houses is a target, not a verified availability count. Screen more assets and skip unsuitable scenes.",
+  "actual_pilot": {
+    "houses": 3,
+    "routes": 6,
+    "frames": 170,
+    "dataset_bytes": 85889995,
+    "train_pairs": 54,
+    "epoch_seconds": 1.4544919915,
+    "wandb_url": "https://wandb.ai/zicenxiong42-the-university-of-tokyo/CoF-M/runs/z6cfwpeu"
+  },
+  "collection_deadline": "2026-11-25T00:30:00+09:00",
+  "optimization_deadline": "2026-11-25T08:25:00+09:00",
+  "adjustment": "Measured generation speed: prioritize 20 distinct houses and approach/crossing/exit before adding within-house variants; 50GB is an upper bound.",
+  "verified_houses": 20,
+  "verified_split": {
+    "train": 14,
+    "validation": 3,
+    "test": 3
+  },
+  "query_sampling": {
+    "near_fraction": 0.0,
+    "study": "artifacts/cof-m/multiscene-20261124/query-study-results.json",
+    "decision": "Keep uniform: near-half worsened aperture-local continuity in matched-order comparison"
+  },
+  "actual_collection": {
+    "houses": 20,
+    "routes": 632,
+    "frames": 19393,
+    "primary_fraction": 0.8465189873417721,
+    "paired_transition_count": 18760,
+    "unpaired_transition_count": 1,
+    "split_houses": {
+      "train": [
+        "17DRP5sb8fy",
+        "29hnd4uzFmX",
+        "2t7WUuJeko7",
+        "D7G3Y4RVNrH",
+        "HxpKQynjfin",
+        "JF19kD82Mey",
+        "JmbYfDe2QKZ",
+        "RPmz2sHmrrY",
+        "TbHJrupSAjP",
+        "X7HyMhZNoso",
+        "i5noydFURQK",
+        "q9vSo1VnCiC",
+        "rPc6DW4iMge",
+        "s8pcmisQ38h"
+      ],
+      "validation": [
+        "EDJbREhghzL",
+        "YmJkqBEsHnH",
+        "gZ6f7yhEvPG"
+      ],
+      "test": [
+        "2azQ1b91cZZ",
+        "GdvgFV5R1Z5",
+        "sKLMLpTHeUy"
+      ]
+    },
+    "manifest_sha256": "a62982b33acc746f30fd535da095517250852963c076899a4f875f82319f08b8",
+    "training_not_completed": false
+  },
+  "checkpoint_candidates": {
+    "composite": "policy.pt",
+    "provisional_world": "policy-world.pt",
+    "final": "Both snapshots undergo full validation under the original equal-house world mean+P95 rule and fidelity/RMSE/direction-coverage guards",
+    "tracking_added_after_completed_epoch": 19
+  },
+  "extended_deadline": "2026-11-25T18:00:00+09:00",
+  "actual_training": {
+    "main_budget_hours": 4,
+    "completed_epochs": 37,
+    "optimizer_steps": 486548,
+    "early_stop": "Two long rounds failed to beat the predeclared guarded full-view validation choice",
+    "wandb_url": "https://wandb.ai/zicenxiong42-the-university-of-tokyo/CoF-M/runs/488yfgy3"
+  },
+  "results": "artifacts/cof-m/multiscene-20261124/results.json",
+  "audit": "artifacts/cof-m/multiscene-20261124/completion-audit.json"
+}

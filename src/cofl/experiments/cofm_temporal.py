@@ -30,7 +30,7 @@ def resample_path(path, spacing):
     return np.stack([np.interp(sample,distance,path[:,i]) for i in range(2)],-1)
 
 
-def collect(config_path, tasks_path, output, *, period_s=.2, speed=.25, max_frames=32):
+def collect(config_path, tasks_path, output, *, period_s=.2, speed=.25, max_frames=32, max_label_queries=None, yaw_phase=0.):
     output=Path(output)
     if output.exists() and any(output.iterdir()):
         raise FileExistsError('Collection output must be empty')
@@ -53,7 +53,7 @@ def collect(config_path, tasks_path, output, *, period_s=.2, speed=.25, max_fram
         # Keep a contiguous window around the first detected narrow section, never skip time steps.
         if len(points)>max_frames:
             indices=teacher.narrow['selected_indices']
-            anchor=np.asarray(teacher.path)[indices[len(indices)//2]] if indices else points[len(points)//2]
+            anchor=np.asarray(task['window_anchor_xy']) if 'window_anchor_xy' in task else (np.asarray(teacher.path)[indices[len(indices)//2]] if indices else points[len(points)//2])
             center=int(np.argmin(np.linalg.norm(points-anchor,axis=1)))
             start=max(0,min(len(points)-max_frames,center-max_frames//2))
             points=points[start:start+max_frames]
@@ -62,7 +62,7 @@ def collect(config_path, tasks_path, output, *, period_s=.2, speed=.25, max_fram
         # Bound camera yaw changes; a smooth offset exposes actual coordinate-rotation effects.
         for i in range(1,len(headings)):
             headings[i]=headings[i-1]+np.clip(headings[i]-headings[i-1],-.08,.08)
-        headings+=.12*np.sin(np.arange(len(points))*.35)
+        headings+=.12*np.sin(np.arange(len(points))*.35+yaw_phase)
         directory=output/f'route-{number:04d}';directory.mkdir()
         poses=[];m=metadata['raster']
         for i,((x,y),yaw) in enumerate(zip(points,headings)):
@@ -82,6 +82,10 @@ def collect(config_path, tasks_path, output, *, period_s=.2, speed=.25, max_fram
             for i,pose in enumerate(poses):
                 arrays=local_labels(labels,pose['state_xy'],heading=pose['heading_rad'],
                     depth=np.load(directory/f'{i:06d}-depth.npy'),height=cfg.camera_height)
+                if max_label_queries and len(arrays['query'])>max_label_queries:
+                    hashed=(arrays['world_index'].astype(np.uint64)*np.uint64(2654435761))%np.uint64(4294967296)
+                    take=np.argsort(hashed)[:max_label_queries];take.sort()
+                    arrays={k:v[take] for k,v in arrays.items()}
                 if len(arrays['query'])<32:raise ValueError(f'Frame {number}/{i} has too few visible labels')
                 np.savez_compressed(directory/f'{i:06d}-field.npz',**arrays)
         manifest['routes'].append(dict(directory=directory.name,scene_id=scene,frames=len(poses),
@@ -93,10 +97,10 @@ def collect(config_path, tasks_path, output, *, period_s=.2, speed=.25, max_fram
     return manifest
 
 
-def replay(data, predictions, *, continuous=True, width=.82, min_width=.60, monotonic=True):
+def replay(data, predictions, *, continuous=True, width=.82, min_width=.60, monotonic=True,oracle_full_teacher=False,require_perpendicular=True):
     config=load_config(Path(data.manifest['config']))
     service=CofMService(config)
-    cfg=EndpointFlowConfig(monotonic_shrink=monotonic,min_width_m=min_width)
+    cfg=EndpointFlowConfig(monotonic_shrink=monotonic,min_width_m=min_width,require_perpendicular=require_perpendicular)
     results=[];offset=0
     for route in data.manifest['routes']:
         planner=EndpointFlowPlanner(cfg,continuous=continuous)
@@ -106,6 +110,12 @@ def replay(data, predictions, *, continuous=True, width=.82, min_width=.60, mono
         def free(p):
             return raster.point_clearance(p[...,0],p[...,1])>=clearance
         measured_width=width
+        dense_field=None
+        if oracle_full_teacher:
+            from scipy.interpolate import RegularGridInterpolator
+            with np.load(data.root/route['teacher']/'teacher.npz') as archive:
+                interpolator=RegularGridInterpolator((archive['y'],archive['x']),archive['field'],bounds_error=False,fill_value=np.nan)
+            def dense_field(p):return interpolator(np.asarray(p)[...,::-1])
         for i in range(route['frames']):
             frame=data.frames[offset+i];pose=frame['pose'];labels=frame['labels']
             vectors=world_vectors(predictions[offset+i],pose['heading_rad'])
@@ -114,7 +124,7 @@ def replay(data, predictions, *, continuous=True, width=.82, min_width=.60, mono
             memory_seconds=time.perf_counter()-memory_start
             start_time=time.perf_counter()
             plan=planner.plan(np.array(pose['state_xy']),pose['heading_rad'],measured_width,
-                pose['timestamp_s'],memory.sample,free)
+                pose['timestamp_s'],dense_field if oracle_full_teacher else memory.sample,free)
             plan['planning_seconds']=time.perf_counter()-start_time
             plan['memory_update_seconds']=memory_seconds
             plan.update(route=route['directory'],frame=i,observed_width_m=float(measured_width),
@@ -151,6 +161,7 @@ def replay(data, predictions, *, continuous=True, width=.82, min_width=.60, mono
         initial_test_width_m=width,config=asdict(cfg),
         validity='offline oracle raster point/chord check; not a sensor-only collision detector',
         execution='recorded COG/camera playback + ideal scalar-span feedback; not flight closed loop',
+        field_support='full world teacher, privileged diagnostic only' if oracle_full_teacher else 'visible sampled points with finite-age world memory',
         limitations=['reference is ahead of COG; actual-state connector and true AMB inverse kinematics are not implemented',
                      'no whole-body or flight dynamics guarantee; failures are retained, not silently reseeded'])
     return summary,results
