@@ -34,12 +34,13 @@ class EndpointFlowConfig:
     monotonic_shrink: bool = True
     half_fov_rad: float = np.pi/4
     require_perpendicular: bool = True
+    candidate_spacing_m: float = .1
 
     def __post_init__(self):
         numbers = [self.period_s,self.integration_dt_s,self.horizon_s,self.speed_m_s,
                    self.max_endpoint_speed_m_s,self.min_width_m,self.max_width_rate_m_s,
                    self.max_yaw_rate_rad_s,self.max_reference_jump_m,self.max_reference_yaw_jump_rad,
-                   self.max_lookahead_m,self.half_fov_rad]
+                   self.max_lookahead_m,self.half_fov_rad,self.candidate_spacing_m]
         if not all(np.isfinite(numbers)) or min(numbers)<=0 or self.horizon_s<self.period_s:
             raise ValueError('Positive finite rates, horizon >= execution period required')
 
@@ -159,8 +160,8 @@ class EndpointFlowPlanner:
             center, w, _ = pair_state(old)
             proposals.append(center+(old-center)*(width_m/w))
         # Candidate sections are in front of the measured COG, not assumed actual endpoints.
-        for fwd in np.arange(.25,cfg.max_lookahead_m+.001,.1):
-            for left in np.arange(-.5,.501,.1):
+        for fwd in np.arange(.25,cfg.max_lookahead_m+.001,cfg.candidate_spacing_m):
+            for left in np.arange(-.5,.501,cfg.candidate_spacing_m):
                 center = np.array([fwd,left])@rotation(yaw).T+position
                 for delta in np.deg2rad(np.arange(-40,41,5)):
                     normal=np.array([-np.sin(yaw+delta),np.cos(yaw+delta)])

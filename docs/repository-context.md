@@ -1,12 +1,84 @@
-# 仓库上下文：CoF-M 质点流场与后续端点规划
+# 仓库上下文：CoF-M质点场与AMB几何研究
 
-更新日期：2026-11-25。操作只维护在 [使用手册](cof-m-guide.md)。
-以提交 `62577a27492c16c8491e93ab8e85cde70f324692` 为界，新增项目 Markdown
-只保留本文件与使用手册；原提交已有的原版参考与许可证保留。产物说明用 txt/json。
+2026-12-04 仓库清理：删除 21 个只服务于 11-30 执行研究的未提交模块和 9 个对应测试（原文件在 `execution-research-20261130-2002/source-at-cutoff.tar.gz` 中逐字节相同），删除早期预览、界面验证和空目录；误删的 `matterport-point-020` 已按手册命令重新导入，`section-bridge-span-cap-20261202` 已重建（指标与 transverse 汇总逐位一致），`mp3d-gap-065-test` 无法原样重建。缓存 RGB-D 帧按内容去重为硬链接（91.70→53.45 GB）。手册精简为当前用法，旧手册原文移到 [cof-m-history.md](cof-m-history.md)。记录见 `artifacts/cof-m/maintenance/repo-cleanup-20261204.json`。
 
-**最新状态优先于历史记录**：五帧滚动监督已完成3个正式匹配轮、验证选模、保留测试和固定A/B回放。用户截止“工作到10点”按2026-11-25 22:00 JST执行，实际连续两轮验证无改善后早停。最终五帧研究权重 `artifacts/cof-m/window-20261125-1533/final-report/window-policy.pt`，SHA `91284365a433877d6ee2fca56d45b67ed7f06ec71b590a3d8a02ae8dfed9051a`；来源5769步，部署仍单帧RGB-D+数值目标/查询。双帧选中预先600步权重，正式两组最大有效预算均17307步/173070帧编码。
+2026-12-04 11:30 至 14:00 JST 的弦线流场研究（冻结权重，未训练，目录 `artifacts/cof-m/chord-flow-20261204/`）新增 `planning/chord_flow.py`（L/R 双场、开放回看、弦线流场检查、积分到终端目标、连通走廊搜索、等弧长配对）和 `reproduce/test_cofm_chord_flow.py`；执行器增加 `cflow*` 方法，`frozen_field` 改为按需编码网络上下文（数值不变），跟踪器增加参考截断钩子，审计把 chord-flow 截面路由到“当前＋历史支持”分支。锁定的最终配置 `cflow_dp_m10` 在冻结 100 条上 25/100（test 5/27，3 个 test 门洞；平面口径 23、test 5），上一研究最好为 11/100（test 2/27）；门槛未达到，12 组审计 0 错误。增益来自连通走廊搜索与 1 cm 规划余量；双终端目标无增益；teacher 同规则 28/100。
 
-测试方向评分initial9.580422、pair7.375399、window6.730440，五帧比双帧低8.74%。窄口向量分量RMSE比双帧差4–9%，A/B可行帧10/85和14/85，没有整段穿缝或真实飞行证明。正式Run97vufh4q/97x40eed已online finished，最佳双帧来源rvozpl6j。完整配置、指标、模型、恢复命令和局限见guide第12节末尾及final-report/summary.json。原数据80623文件SHA和旧主/局部模型均未改；全量39205812标签与固定teacher吻合。下文等待截止、blocked和训练中均为历史。
+2026-12-03 23:00 至 12-04 10:00 JST 的连续截面研究（冻结权重，未训练）新增 `planning/contiguous_section.py` 和 `experiments/cofm_contiguous_report.py`。执行器增加 `contig*`、`hist8_c0*`、`first80_c0_align` 方法、0 接触阈值、Arm1 朝目标的起步对齐，以及 `--shard` 并行。研究前一天下午的双目标研究（`twin-goal-20261203`，结果 6/100、test 0/27）提供了端点起点规则 twin_history_pre_8。本轮按用户授权，真值否决、规划检查和审计改用 0 接触阈值（只写在研究目录）。按 73 条 train+validation 预先写定的规则，选出端点起点 `hist8_c0_align`。冻结 100 条结果：COG 穿口并到达 11/100，test 2/27，均为同一 test 门洞的两个起始变体；旧平面口径 6/100、test 0/27；七组审计 0 错误，无穿透。用户主规则 `contig` 为 4/100、test 0/27；连续截面规则的 PointTeacher＋真值地图诊断为 6/100；最终配置的同类事后诊断为 8/100、test 0/27。增益来自 0 阈值和端点起点。连续截面的瓶颈是：截面跨障碍、积分只得到短桩、点场不引导横移，与网络无关。见 [研究目录](../artifacts/cof-m/contiguous-section-20261204/) 和 [手册首节](cof-m-guide.md)。
+
+2026-12-03 首截面双端点研究（14:00 JST 截止，冻结权重，未训练）新增了 `planning/dual_endpoint_tracking.py` 和 `experiments/cofm_dual_endpoint_report.py`，执行器 `cofm_wide_guidance_evaluate` 增加了 `dual*` 和 `station*` 方法。冻结的 100 条路线上，主方案和五个单项对照（步长、3 cm 实测余量、跳截面、旧积分、旧选点）都只穿过 2 条，均为验证门洞 EDJbREhghzL:01 的两个起始变体；到达 0，历史 test 0/27。已执行子步全部通过独立扫掠审计，所有组的实际跨度都没有超过起点跨度。瓶颈主要在感知覆盖：主方案 35 次否决中有 13 个障碍从未进入视野，37 次积分失败中有 32 次的端点贴近深度表面。离目标不足约 0.4 m 时已没有合格截面。只换成 PointTeacher 场仍是 0/100；事后探索的截面预判跟踪 `station` 在完美感知下的上界为 7/100。见 [研究目录](../artifacts/cof-m/dual-endpoint-20261203/) 和[手册首节](cof-m-guide.md)。
+
+2026-12-02 宽搜索入口 `cofl.experiments.cofm_wide_guidance_evaluate` 扫描 60–100 cm，将冻结网络前方双流线轨迹逆解为 Arm2/4 参考。位姿接续允许按实测深度减慢平移，保留该参考逆解的 yaw、q。实测点云历史供候选筛选，真值仅在选择后做一次整机扫掠否决。100 条原始路线网络通过 3 条开口，两个正式测试房屋 0/27；同条件纯目标对照通过并到达 2 条，正式测试也为 0/27。由于使用参考扫描面做安全否决，这些是几何仿真结果。见 [冻结网络宽搜索报告](../artifacts/cof-m/wide-guidance-20261202/report.json)。
+
+2026-12-02 方案 1 将原真实端点查询改成前方可见参考，保留固定 PointTeacher 及网络权重。选型只用 train/validation，在 27 条历史 test 路线锁定配置后统一评估。规划器记录两条积分轨迹、逐点逆解、有限速率接续和单次真值安全否决。每个物理连接由反馈起点出发，否决不触发基于真值的重选。持宽与预看触发均有合成用例证据，实际 100 路线三组无完整穿缝。事后复查 29 次全域 Teacher 否决，8 次有同一决策模式下可通过一拍的备选。这组反事实只用于归因。见 [方案 1 报告](../artifacts/cof-m/forward-scheme1-20261202/report.json)。
+
+2026-12-02 固定 Arm2/4 的整机诊断保留 Arm1 前向相机和原代理尺寸。原 PointTeacher 100 条全部在门平面前停止，71 条达到横轴 60 cm 后继续收缩，28 条扫掠净空不足（24 条受 Arm1/3 旋翼限制）。合成 86 cm 直门复现原场过早收缩。只使用 aperture 位置、方向及 mesh 宽度的静态二维双平衡线场在选型后得到 2/100，正式测试 0/27。两者用同一个实际端点积分和安全执行器，保持冻结网络。见 [固定横轴报告](../artifacts/cof-m/teacher-arm24-20261202/report.json)。
+
+2026-12-01 晚间实验从第 76,784 步恢复完整五帧训练状态，21:57 JST 停止更新并保存第 170,525 步。验证按关键转向方向误差及拟合、幅值、覆盖率守卫选出第 123,370 步。冻结清单 100 条路线、37 个窄口，均有整机几何见证，正式 test 27 条。严格实际端点方案下，Teacher 有 6 条到达，其中 5 条完整穿过指定窄口，测试集为 0/27。两组网络的双端点查询支持均为 0/200 对，原因是既有单帧前向扇面的查询定义。Teacher 从固定场闭环执行，1,262 个实际反馈位姿在执行后批量重渲染 RGB-D。证据和命令见 [百条路线报告](../artifacts/cof-m/endpoint-100-20261201/report.json)。
+
+实际端点版整机评估从 `AmbGeometry.pair_from_state` 出发。`actual_endpoint_flow.integrate_period` 记录原始两端向量、共同限速、端点更新和有序逆解，`cofm_actual_endpoint_closed_loop` 独立校验执行。先按场支持与机构行程选轴，再用匹配高度的参考 mesh 拒绝不安全提议。网络保持单帧前向 RGB-D，首轮观测用 Habitat 从实际位姿渲染。筛选入口 `cofm_endpoint_case_screen` 只使用路径记录及几何数据。历史状态搜索的结果保留在原实验。证据在 [双端点实验目录](../artifacts/cof-m/actual-endpoint-closed-loop/)。
+
+> 2026-12-01 第二轮脚本整理：另退役 26 个不再被当前入口依赖的实验/规划器脚本，以及 7 个对应测试。双端点流线积分、机构逆解、整机碰撞、当前训练和六项历史对照复现入口保留。退役源码已压缩归档，清单见 [script-cleanup manifest](../artifacts/cof-m/maintenance/script-cleanup-20261201/manifest.json)。下文历史命令可能引用退役脚本，不是当前运行入口。后续主方案回到“双端点沿流场积分→机构逆解→整机校验执行”；状态搜索规划器只作为独立对照，其成功不能替代双流线方案验证。
+
+## 2026-12-01 清理后状态
+
+已按新的清理授权删除旧临时产物，释放约 **28.23GB**；项目实际分配空间约 **29.04GB**，其中artifacts约 **18.59GB**。删除72个废弃`cofm*`源文件、54个废弃`test_*`文件，以及3个仅依赖退役实验的孤立仿真原型；保留的同名前缀文件是当前训练、模型、GUI或复现依赖。
+
+20屋有效数据、当前模型及完整断点、最新结果/视频/对照和Studio场景保留。80,179个数据引用逐文件内容哈希全部匹配；88项旧保护输入检查和22项当前核心检查通过，53个保留实验模块导入成功。原AMB耦合几何和当前训练/评估源码签名不变，没有启动训练。
+
+[清理摘要](../artifacts/cof-m/maintenance/cleanup-20261201/summary.json) · [退役源码清单及归档位置](../artifacts/cof-m/maintenance/cleanup-20261201/retired-source-files.json)。完整逐文件删除清单压缩保存在同目录`plan.json.gz`。旧大缓存/未用房屋下载已删除；少量源码和汇总归档用于回溯。历史章节中的旧实验命令不再默认可用，当前维护入口以`cofm_execution_reproduce`的6个stage为准；历史结果的原始哈希对应发布时状态，不代表清理后的工作树。最新稳定入口和当前容量在 [execution-latest.json](../artifacts/cof-m/execution-latest.json)。
+
+
+## 当前研究状态（2026-12-01 11:00 JST已截止）
+
+本轮代码/数值/交付入口：[主手册](cof-m-guide.md)、[稳定结果索引](../artifacts/cof-m/execution-latest.json)。截止后仅缓存审查和保存，不自动补开训练/仿真。后台执行已获用户授权；不监控账户额度，不承诺自动唤醒。
+
+100GB守卫按allocated/apparent较大值、inode去重，当前约57.28GB。保留20屋632路线19393帧及14/3/3划分、主要基线、完整断点、原v1b/v10和旧结果。当前80,179文件完整内容身份、88项旧保护哈希及清理理由可核查；数据不Git/HF上传，只维护这两份Markdown。项目专属最大存储目录边界见主手册末尾，详细版本路径在JSON。
+
+原二维质点PointTeacher不加q/整机膨胀，2.5cm格/2cm净空，camera body+45°高20cm。独立完整9实体、两轴耦合、扫掠及真实速率限制仍保留；v11/v14/v16/v17/v18是独立几何MPC执行器，不是原始双流线算法的无混杂角度消融。新v18增加重验前缀/减速/退让，teacher在6条训练/验证任务全部到达穿口；未有v18独立测试屋验证，物理端点C1未保证（最大实际端点速度跳变0.5077m/s），不能宣称真实飞行稳定。
+
+主18任务/12屋/144回合：参考teacher安全到达31/36，到达并通过指定窄口27/36；单帧保守地图/旧NN/纯目标各0/36，主要受初始整机或目标观测支持限制，不能据此证明学习优势。新任务原始场按屋、split、初始距离范围和继承宽度档分别报告，距离范围内9、OOD9。旧20屋/60路线field和固定7任务不与新增数据重复计数。
+
+发现原39.2M监督最小查询23.14cm，而控制器查询10cm。新增独立近域标签层（17屋544路线16707帧，测试排除）与25%非锚点替换；模型、原teacher、五帧可见时序loss均未改，隐藏近域目标不计共同可见监督。两组同76784完整断点、各600更新/6000编码帧；实际14训练屋402路线4945不同帧，顺序/RNG和Torch/CUDA随机状态配对核实，在线W&B两Run均finished。近域拟合改善，但固定世界系一致性保护失败；旧最佳50228保留，新权重标UNQUALIFIED，不作为新部署模型。
+
+额外一TRAIN屋两路线、同41帧环扫＋认证setup盘＋history128中，近域A/B最终实际状态各2/2到达穿口，控制各0/2到达但均已穿口；仅严格终点精度改善，非新增绕障能力。近域B一条最后执行步已入10cm而runner仍限步，原记录保留、独立审计分列。实际254帧原始世界系比较仍显示连续性未提升，不用运行时平均掩盖。额外同乐观未知策略三方法均不能认证2cm提议，GT只判失败终止、不重选；不称实际碰撞。
+
+当前没有证明神经场相对几何导航的整体收益。神经场约9ms，但加安全建图约66ms、几何建图＋teacher约64ms（本机单例），MPC/渲染仍不满足5Hz。高度带mesh是扫描表面参考，原floor标签定义不同；有限NN向量不是自由证书。理想代理不含CAD/动力学/自身遮挡。后续先解决观测支持、独立屋控制器回归和标签几何定义，再决定训练；可选多段收放没有合适场景就不强求。
+
+复现/恢复使用`python -m cofl.experiments.cofm_execution_recover`和`cofm_execution_reproduce`；默认复现只打印命令，必须用户明确`--execute`才新开有界任务。完整命令、数据/模型/源码身份、视频/曲线、失败原因和容量/清理审计均在稳定索引中。以下旧记录按各自日期理解。
+
+**已截止研究目标（2026-11-30 18:00 Asia/Tokyo）**：权威目录 `artifacts/cof-m/relaxed-amb-20261130-1103/`。原规划器保留，独立解除最大直径配对与85–95°条件；保留两轴耦合、速率、可见性及其他原门限。最新实现/参数以JSON与源码SHA为准，下文带旧日期的“进行中”仅为历史记录。
+
+**本轮已截止（2026-11-30 18:00 JST）**：26个独立结果阶段已完成。固定7路线三方法×A/B中，原规划器0/42，保留有限/非零中点检查的解除限制v1b也0/42；新诊断73900在同v1b为0/14。早期v1额外删除中点支持检查的结果有混杂，保留但不用于纯角度消融结论。独立v10包含own-map整机筛选、COG重锚定和终点接管，teacher为1/14，新旧NN各0/14；成功仅训练屋29hnd4uzFmX路线0323的B，距目标9.236cm、9实体扫掠净空下界2.0068cm。这不是实飞，也不能归因于只取消角度。
+
+完整67532断点续训到76784，新增**9252更新、92520编码帧、18504窗口，纯训练1160.13秒**。在线[主Run rxoownls](https://wandb.ai/zicenxiong42-the-university-of-tokyo/CoF-M/runs/rxoownls)、[600步控制q1owveio](https://wandb.ai/zicenxiong42-the-university-of-tokyo/CoF-M/runs/q1owveio)均服务端确认finished。关键转向连续三次验证未达到1%实质改善，按预定规则早停；本轮选中73900仍是**未合格诊断权重**。网络、原质点teacher、五帧loss/采样/超参数及20屋训练标签均未改，没有重生成训练数据。旧最佳50228、实际初始化67532、本轮73900身份分开；73900验证一致性评分仍未胜过旧最佳50228。
+
+20屋60路线1901帧原始场对照已完成。匹配高度资格合格的5条heldout路线，67532→73900在0.2/0.4/0.8秒同世界点方向差均值分别0.5552→0.5349°、0.7990→0.7608°、1.0751→1.0166°。完整3测试屋2686帧：相邻帧均值0.5844→0.5626°、P95 1.8284→1.7636°、向量分量RMSE 0.002578→0.002452；单帧teacher方向误差9.314→9.261°。这些改善没有转化为整机通过。测试以前已使用，不称首次盲测，也没有用测试重选权重。
+
+匹配15–25cm扫描表面参考的共同支持区域中，保守单帧地图＋teacher方向均值1.145°，新NN8.604°；地图有效方向覆盖53.48%，NN有限输出不能当自由空间保证。原始场覆盖20屋/60路线，完整机构几何证据仅8路线/6屋：固定主对照7路线，另1条新增JF19路线单列，不能称20屋均完成整机验证。搜索未找到不等于物理不可行。
+
+事后质点诊断修复了35cm固定前视在终点附近停滞：使用min(35cm,目标距离一半)，到达容差仍35cm。参考teacher、旧NN、新NN、乐观地图及**完全忽略障碍的纯目标负对照均6/7**，保守地图5/7。因此不能用该成功率证明NN绕障收益，更不能算完整AMB成功。这是探索性控制器诊断，不替换冻结主结果。事后固定几何核查发现，7条中6条的质点起终点直线本身满足2cm采样净空；原60条中29条满足，因此该7条不适合单凭质点成功率检验绕障学习收益。
+
+机构执行仍受流线提取、A接续候选不足、构型与局部地图未知影响。前视单帧保守地图在28个起始回合均无法证明当前整机2cm净空；标签仅监督可见可达查询，NN没有查询有效性输出，整扇面推理有域契约缺口。原8邻接teacher有方向离散偏向；合成双门的两条流线过早汇聚。已有独立几何参考证明该合成任务可通过，不等于原场/NN成功；收—放依照用户补充仅为场景条件下的可选能力。
+
+**容量纠正**：早先按文件内容计约49.78GB，但实际磁盘块占用曾达50.812GB，严格50GB限制在该时段未满足，不能用最终合规掩盖。已对本轮完成缓存做字节相同去重，并清理完成的68132临时推理缓存（保留全部指标、1901个SHA、3样本和重建命令）；当前实际约49.80GB、内容约48.79GB，旧有效数据/基线/完整断点未删。最终以 `audit/capacity-runtime-union-final.json` 为准，方差记录 `audit/capacity-accounting-variance.json`。50项针对性实现测试通过。完整632路线、19393帧、39205812条点观测的数值审计未发现ID、teacher向量旋转、终点标记、查询锥域、0.2s时间间隔或14/3/3分屋泄漏；这不等于独立验证几何/teacher设计。4089条实际渲染请求与反馈位姿对齐审计通过，48条到达状态无末帧观测已明确记录。
+
+恢复先在可见终端运行 `python -m cofl.experiments.cofm_relaxed_recover`。训练、推理、仿真和截止协调器均已结束，实际owner审计为空，不重复启动。18:00已保存截止状态、缓存审查和源码快照，之后只做缓存汇总。最终入口 `delivery-final/summary.json`，18点自动报告 `delivery-auto-1800/summary.json` 另行保留。图/视频在 `visuals-final/`、`visuals-v10/`、`visuals-neural/`。本轮主要结论是**目前没有证明学习模块相对几何方法的整机导航收益**。
+
+前轮10:00截止研究计算已结束：60路线/1901帧，17初始资格合格，7条整机几何可行路线（5屋）；闭环几何固定5路线，原AMB各方法均失败，质点参考和单帧保守地图各4/5、NN1/5。qvariant与original相同不重复计数。匹配参考为扫描表面而非完整实体真值；原宽度档不是重新校准的mesh门宽。详细缓存报告在 `artifacts/cof-m/map-research-20261129-2000/report-expanded/`。
+
+
+更新日期：2026-11-30。只维护本文件和[使用手册](cof-m-guide.md)；原基线提交已有参考与许可证保留。详细实验用JSON、日志、图表与视频。
+
+**历史目标（11月29日20:00 JST授权，已截止）**：截至2026-11-30 10:00 JST执行冻结模型三方法公平评估，不训练。根目录 `artifacts/cof-m/map-research-20261129-2000/`。已完成60条独立路线/20屋/1901帧的raw及匹配15–25cm扫描mesh表面参考（仅17条通过初始全代理与点连通性资格，不是完整路径认证），可见协调器继续几何校准、原状态/独立初始q变体、同控制器A/B与质点诊断、预热计时。新模块 `generation/mesh_band_raster.py`、`experiments/cofm_map_{expand,mesh_reference,research_coordinator}.py`、`cofm_research_{geometry,adapters}.py`。完整几何校准的11cm中心参考仅为独立可行性搜索脚手架，绝不替换主teacher的2cm质点净空。`evaluation-status.json`与真实进程核实状态，旧结果和旧源码不覆盖。初始匹配参考不是封闭实体真值；高度匹配的新teacher也不是现NN原训练标签。
+
+**11月28日历史任务最终状态**：11月28日多窄口研究已结束，训练03:54早停，06点仅进度检查，10点停止新实验后自动审计。实际新52512更新/525120编码，诊断模型50228步、完整最后断点67532步，均非合格部署模型。测试一致性评分改善8.80%，关键绕障门限未通过，真实任务原teacher/旧新NN均未完整穿双门。权威记录 `artifacts/cof-m/multigap-20261128-2240/delivery-audit.json` 与guide第14节；下文所有较早“active/正在训练”只作为历史。
+
+原网络/teacher/loss/sampling/超参数保持不变。独立包络新场、允许展开和固定Arm2/4在合成原proposal/FOV的A/B通过，但不是当前最大直径pair协议成功，现NN未学习该teacher。两轴耦合关系必须保留，压缩横轴会扩大纵轴；相机与Arm1均为body+45度。几何代理和栅格oracle不认证家具三维高度带或实飞。附加PDE原域未统一teacher2cm，修正版未执行，不能冒充公平对照。
+
+数据20屋/632路线/19393帧未重生成，80623冻结文件及旧基线SHA未变，不上传Git/HF。总占用约43.88GB<50GB。长目标输入分布外与最宽配对切换是已明确限制，不能把失败归因于单一原因。当前没有活动训练，截止后的恢复需新授权、新目录、新在线Run和未来deadline，具体命令见guide第14节。
+
+**后续新任务（17:39 JST授权）**：用户要求更多场景＋三方法对照，未授权新训练。实现与进度见guide第15节、`artifacts/cof-m/map-benchmark-20261129-1739/`。20屋160帧固定case已完成raw；闭环和完整预热计时正在执行，不能将前轮goal完成状态当作此任务完成。主方法sensor-local map+原teacher、reference map+原teacher、冻结NN，未知策略/历史预算/GT只评价与oracle用途分开。reference floor/navmesh与mapper高度带几何定义不等，必须披露。新增代码 `planning/rgbd_local_map.py`、`experiments/cofm_map_{cases,metrics,benchmark,closed_loop,report,timing}.py`，不修改模型、teacher或原数据。
 
 ## 1. 任务纠正与已确认约束
 
@@ -97,7 +169,7 @@ query/field/terminal/world_xy/world_index。旧 v1 局部标签需重新采集�
 
 测试入口：test_point_field.py（与原数值核对）、test_cofm_studio.py（墙边质点、
 配置和手动任务）、test_matterport_routes.py（栅格、窄段和深度可见性），均在
-reproduce/。旧 test_configuration_field.py 仅验证独立历史构型算法。
+reproduce/。旧 test_configuration_field.py 针对退役的(x,y,q) teacher，已清理；原字节保存在历史源码归档，需要复现历史构型算法时可恢复。
 修改 DTO 后导出 OpenAPI，npm run generate:api --prefix app，再 npm run build --prefix app。
 
 ## 5. A1 实验状态与接续边界
@@ -1174,3 +1246,102 @@ resolution.025、无q全部通过。44相关tests通过，git diff --check通过
 final-report/summary.json、raw-world-metrics.csv、planning-metrics.json、first-failures*.json、
 test-world-metrics.png和pair/window-policy.pt是交付。only两MD维护、无Git数据/HF上传。
 当前容量约36.60GB，最终精确值见capacity-final.json；没有活动训练，22点后不启动新实验。
+
+
+### 新夜间研究启动证据（2026-11-26）
+cofm_overnight.py固定短LR候选3e-5/1e-5、同best9128初始化、seed17/5帧batch10/queries512。
+旧data/init只读，新root continuation-20261126-0009，截止最近10:00+09；每2884新增步验证，
+最多60区间/patience6/reserve3600，在线强制，保留50GB约束。新Run333avhpx/zhyd6pnu，
+600步val7.1968005/6.9163060，baseline6.4494568；已选1e-5继续，暂不推荐替换旧最佳。
+parent755367，window0x10c00007，动态真实进展看state.json，不能凭启动说goal完成。
+新增cofm_gap_passage.py和对应测试（1passed），定义recorded crossing±.25m和完整参考覆盖，
+避免把单帧可行当穿缝成功。旧val缓存只读结果3可测crossings，teacher/model的A/B均0全覆盖；
+不等价物理不可穿。新位置closed-loop必须重新渲染RGB-D，不能复用旧图像假冒新位姿。
+CofMService.observation当前Matterport分支不传heading；真实闭环应使用matterport_worker render
+显式position_habitat/rotation_xyzw_habitat。现有EndpointFlowPlanner参考种子在COG前方，缺少
+实际COG connector，不能把初始参考中心直接teleport成机器人位置。后续研究需保留这些边界。
+旧源用户已git staged，本轮不unstage/reset，不更改训练核心四文件指纹。cofm_overnight修复
+续调度已推进pilot时从state.pilots取600候选，防round_checkpoint(step600)读到后期resume报错。
+当前parent编译于修复前但首跑可继续，修复供之后明确退出后的恢复使用；不主动杀掉原子任务。
+
+当前新goal穿口诊断已实现cofm_gap_closed_loop.py（4条新增相关tests通过），区分teacher全局oracle与真实新位姿RGB-D网络。原首帧82cm弦线6例均unsafe；独立固定几何扫描112条val、68合格路线，每屋第一合格route/frame固定到fixed-closed-loop-starts.json。理想有限速追踪器不teleport；严格门限不变，teacher/model各6例均0pass。teacher4次执行碰撞风险拦截+2无组合，model2次风险拦截+4无组合。不是物理飞行，仍用oracle reachable查询支撑及栅格弦线安全，不能声称仅靠观测完成碰撞保证。已真实渲染实际位置，不复用旧帧；原数据未变。后续instrumentation增加执行后state、模型SHA、rawworld预测、耗时和独立reference joins，需用新输出目录重评才有这些字段，不能把旧run描述成已记录全部新字段。
+
+00:40前后自审修正：早期闭环用了oracle reachable筛查询，不符合完全观测来源。新增observable_queries只用pose/depth固定world lattice，closed_loop默认query-support sensor；8项新增几何/闭环/穿口tests、合并相关36tests通过。旧oracle试跑结果不改，新final-loop目录使用sensor-only；planner仍用oracle栅格free，所以不能称纯RGB-D闭环部署。只重启仍在wait的report PID770012，没有杀训练；新可见report终端PID770872。cofm_overnight_report固定候选后依次teacher/baseline/candidate实际新位姿渲染诊断、geometry oracle、冻结资产SHA/容量/index审计、W&B最终摘要和PNG/JSON。geometry oracle初测2/3路径，但不遵循流线/FOV/perpendicular条件，不计A/B通过；不能将1/3受限搜索失败说成全空间不可行。新resume-visible.py拒绝原parent/child活着时重复，截止后不自动启动每日任务。
+
+因前三正式验证均退化（9252步fit+0.17%但worldRMSE约+17–18%），在尚未读取本轮test前预注册独立temporal-weight20-probe：600步/6000帧、LR1e-5、seed17、5/stride1、同9128初值，仅lambda2→20，与旧pilot-low-lr step600同预算比。只按val guards且score<6.44946才允许进一步正式训练，不合格则停止。不修改原coordinator或live训练四文件，不依据test调参。可见终端773980；源cofm_temporal_weight_probe.py，计划/结果/在线URL保存在该probe目录。此新增支路预算必须计入最终总计，原postreport若未含它需最终补审，不能漏报。
+
+权重20probe已完成且qualified/formal_eligible=True。matched-temporal-probe-audit核实config唯一diff temporal_weight2→20；相同600steps/6000encodes、同数据/seed/init/sourcehash。score4.829876，旧6.449457，同预算λ2=6.916306；raw_world_RMSE比旧降25.6/27.1/27.6%，direction均值降22.3/24.4/25.6%，GTfit0.039775 vs0.040294，amp.9442/zero0/coverage1。仍只有validation，不叫test/飞行成功。新coordinator cofm_guarded_continuation.py，从probe精确Adam/RNG/cursor续训。parent775674/terminal775644，child775782，formal/state.json才是当前主分支；根report是早期λ2独立负结果。每2884验证、patience6/max60/reserve3600，截止10:00+09，未来resume命令见guide。best-resume.pt完整保留600起步及之后每次验证改进状态；last在probe/train/resume。formal选中后独立test及sensor-query新位姿真实渲染A/B，不依赖旧test选超参。最终交付需汇总λ2所有预算+λ20预算（其600包含在自身累计里，不重复计），并补CUDA缓存约1.04GB等容量；旧report已启动进程没加载后来cache/probe补丁，需最终重建或主汇总补全。
+
+01:00 JST前后strong首次正式3484验证4.272399 qualifiedTrue，best-resume已到3484；继续600+n*2884，当前source/模型接口没有变。全goal总report的可见postprocessor是cofm_research_finish（terminal777599），等strong/results后写research-final.json、research-selected-policy.pt、research-test-world-metrics.png、research-validation-history.png。root/final-summary只phase1旧λ2，不是整个goal结束。全局postprocessor源在启动前已纳入runtime缓存/全部3臂/模型与bestoptimizer一致性/评估及新位姿编码计数，后续勿轻易改活进程对应源。
+另独立diagnostic新增EndpointFlowConfig.candidate_spacing_m（默认.1完全保持），CLI --candidate-spacing .025仅teacher验证，不放宽门限不改teacher。解析偏心通道old0/dense1证明抽样漏解可能；真实3val路线dense仍0/6pass，所以这不能单独解决CG追踪/跨度约束。结果teacher-dense-proposals单独JSON，不混入主AB，主前后默认.1。19相关tests通过；训练4个核心源码文件没动，因此live resume指纹仍兼容。
+
+新的障碍响应审计只val，非新选模guard回溯：关键turn>=30°224190点(约3.2%)，旧/20-6368方向均值64.3216/64.6422，directgoal63.8944，尽管whole world jitter更好，关键方向仍差。≥60°subset98573点direction约92°，near subset更差。必须在最终说明，不能称已学会绕障。补预注册turn-balanced-probe600/2400，onlyval，标准guards+critical角<=.95旧、criticalRMSE<=旧、coverage>=.99、worldscore<=1.1同预算uniform20；无test调参。独立cofm_turn_balanced_train适配器patch入口sample_window/source_identity，保存sourceSHA和sampling_policy，不改四个live core。只替换supervised extras尾部一半，anchor prefix/positions/basePCG64流不动，hard_rng由state+frameID SHA派生可精确resume。finally修正status恢复命令为适配入口（run中base状态命令暂时仍旧，别拿来恢复balanced）；必须用适配器resume，标准入口config身份不匹配会拒绝。16相关tests通过。probe driver cofm_turn_balance_probe.py，600+2400同arm连续；每预算另保存完整resume-checkpoint-step*.pt，2400补uniform-control-2400新run。若合格才考虑正式，不合格保留负结果。预算要额外计balanced与该control，不能只计原3臂。uniform20现9252best3.800389，12136为3.892215 staleness1。goal-active。
+
+01:36 JST：uniform20已15020验证score3.662368 qualifiedTrue，仍active，之前12136退化后恢复；不能当整个研究已停。turn-balanced600失败 score6.032451 vsmatched4.829876，critical64.6345无改善，formal_eligibleFalse；继续预注册2400并补control2400尚待结果。turn-domain-audit证实critical并非主要终点伪影：224190/6994694=3.205%，目标<.1m0.898%、<.2m1.129%，clr<.1m62.26%、queryr<1.2m77.49%。
+新增无NN机制对照cofm_goal_sink_check.py/对应test（1pass），perfect-goal-sink-control.json：F=(G-P)/5完全定常无障碍，A/B目标2/5/10m都在CG约.4/1.2/2.56m因minspan停止，最终span.60–.615。证据说明原始共享目标汇聚flow会在无障碍也收缩，当前硬minspan可能独立导致不可行，不能指望训练连续性单独修复。推导同一连续pair的w/||G-Cref||恒定；B重选可换比例，公式只作为每段流线族条件非B全局界。保留全部原门限、不改teacher。scope为现协议反例，不宣布A/AMB普遍不可行，不把理想chord/free-space叫实际飞行。
+
+
+### 2026-11-28多窄口研究实现索引
+
+当前任务见guide第14节和 `artifacts/cof-m/multigap-20261128-2240/request.json`。新增 `simulation/amb.py`、`amb_render.py`、`amb_geometry_search.py` 为独立几何代理，不进入质点teacher；`experiments/cofm_multigap_train.py` 只调度既有训练；`cofm_multigap_screen.py` 固定几何任务；`cofm_multigap_evaluate.py` 记录实际新位姿RGB-D与整机代理检查；`cofm_multigap_study.py` 自动串联原始/展开对照；`cofm_hourglass_field.py`、`cofm_hourglass_amb.py` 是明示改变场与跟踪协议的独立解析诊断。老数据、基线和用户暂存区不覆盖。正在训练的启动源在training/coordinator-launched.py保留，磁盘恢复版补充缓存容量统计与部分诊断目录恢复，训练核心身份不变。
+
+本轮独立复核补充：`amb/hourglass-protocol-independent-audit.json` 已证明“新场+允许展开+固定Arm2/4”在原proposal/FOV的A/B中都通过合成双门；不同于只在COG播种的弱诊断。它没有满足“当前真正最宽对”语义（跟踪对与widest不同帧明确统计），没有新NN学会该场。几何执行组合速率问题另做execution-bounded同条件对照；原first-pass v1有实体点超速，不报有效成功。29h全代理几何轨迹独立复查通过，s8几何搜索达到60000状态预算，不宣称物理无解。训练截至21388步（本轮新增6368）仍无corrected合格候选，实时状态优先于本文中间快照。
+
+
+## 2026-11-30 当前研究交接
+
+入口为guide第16节，最新产物根 `artifacts/cof-m/relaxed-amb-20261130-1103/`。实际实验与18:00截止协调器均已结束，最终真实进程审计无活动owner；18点后只做缓存审查与交付。原始/解除限制v1b/v10/自适应质点是独立组，禁止合并归因。完整执行代理在 `simulation/amb.py` 未变；规划变体放 `planning/relaxed_*.py`，新实验与审计放 `experiments/cofm_*`。不要把 `app/cofm` 当模型实现。
+
+训练新增9252更新，67532→76784；选中73900未合格，旧最佳50228保留。本轮不重做teacher/训练标签，无语言、无q场、单帧RGB-D输入；五帧只训练监督。原20屋14/3/3划分、632路线19393帧不变。当前推理整扇面与可见可达标签支持不同、无validity头，是后续需要独立处理的契约问题；新增模块/标签/teacher均须新对照，不可暗改旧结果。
+
+原始场20屋60路线1901帧；整机几何资格8路线6屋，其中主对照7、新JF路线单列。原42和v1b42均0，v10 teacher1/14、旧新NN0；不把全部失败称学习获胜。自适应质点旧新NN与无障碍感知纯目标场均6/7，不支持学习绕障收益，且规则属事后探索。A参考连续与实际全端点C1不同，换轴B存在虚拟跳变。
+
+所有旧有效资产保护SHA和80623文件全量校验在audit中。50项针对性测试通过；全19393帧存储标签代数一致性审计通过，不代表真实几何/完整深度可见性已独立认证。缓存按内容去重保留原路径字节；只清理本轮完成的临时推理预测，指标、SHA样本和重建命令保留。早先实际磁盘块超过50GB的约束偏差必须在最终审查披露；现已约49.8GB，不能只看apparent大小宣称全程合规。只维护两MD，不Git/HF上传。
+
+恢复只读命令 `python -m cofl.experiments.cofm_relaxed_recover`，先查真实owner；有进程不重启。无进程且已完成训练不自动续训。完整76784断点和诊断73900权重是不同文件，路径/哈希见guide。W&B主Run rxoownls、控制q1owveio均在线finished。截止后只做缓存分析，新的实验/训练需用户重新授权未来deadline。
+
+
+## 当前存储政策：100GB（2026-11-30用户更新）
+
+本节取代历史实验中的50GB约定。按文件系统实际分配空间统计，硬链接去重；同时报告内容大小。旧实验记录中的50GB仍是当时约束，不回写历史。
+
+项目根目录：`/home/kuma/ros/learning_ws/CoFL`。以下给出项目专属存储的最大目录边界，不展开某一次实验的命名目录：
+
+| 地址 | 内容 |
+| --- | --- |
+| `/home/kuma/ros/learning_ws/CoFL/artifacts/cof-m/` | CoF-M房屋资产、训练数据、模型、断点、实验结果、日志、视频和维护记录 |
+| `/home/kuma/ros/learning_ws/CoFL/.habitat/` | 本项目独立Habitat环境 |
+| `/home/kuma/ros/learning_ws/CoFL/.venv/` | 本项目Python环境 |
+| `/home/kuma/ros/learning_ws/CoFL/reproduce/` | 复现与验证脚本，不是训练数据目录 |
+
+`~/.cache/uv`、`~/.nv/ComputeCache`等是跨项目共享目录，不能当作本项目独占目录整批删除。容量审计应说明共享缓存计入范围。
+
+用户已授权清理无用旧脚本和测试数据，但必须先核查源码引用、运行进程、数据清单、配置及复现依赖。有效20屋数据、主基线、完整恢复断点和必要对照证据保留；旧版本不能仅因文件名旧而删除。本次已清理可重建Python/pytest缓存和失败的未验证重复归档，清单见 `artifacts/cof-m/maintenance/cleanup.json`。其余旧脚本/测试数据待依赖审计后继续清理，不能宣称已全部清完。
+
+后续协调器必须实际更新容量守卫到100,000,000,000字节，并检查allocated空间；只改文档不代表旧脚本50GB守卫已经更新。新实验仍使用新目录，不覆盖保留的模型和对照。
+
+
+**本轮执行方式更新（2026-11-30）**：用户已明确允许后台执行，不再要求新开可见终端。现有协调器可继续使用，后续保存后台PID、日志、锁、恢复状态与2026-12-01 11:00 JST截止规则；不得因此重复启动原任务。此更新取代历史“长任务必须可见终端”的要求。
+
+
+测试清理审查已覆盖84个文件/281个测试函数：未发现精确重复测试体。已删除仅针对退役构型teacher的 `reproduce/test_configuration_field.py`，原字节已核验归档可恢复；当前9实体、耦合、速率、质点场、坐标、容量及公平对照测试保留。其余相似测试未证明完全被替代，暂不删除。详细依赖证据和删除清单保存在本轮storage记录中。
+
+
+**新执行层首轮证据**：独立v11采用实际反馈上的field-guided运动学预览，不再要求两端精确沿流线。首2条训练路线A/B共4回合均导航到达并通过原候选窄口平面，独立9实体扫掠、速率、位姿/观测审计通过。不能称神经网络收益或实飞成功；原teacher、网络、v1b/v10仍保留。较广固定7路线与未知支持/独立oracle候选地图对照已冻结待跑，本轮尚未训练。原终端试跑进程退出后已只读保存partial，并在新目录从完整反馈恢复；当前进程脱离终端运行。
+
+
+本轮只读恢复入口：`python -m cofl.experiments.cofm_execution_recover`。它检查真实进程、协调器队列、独立后台任务、100GB实际容量及截止状态，不会启动/杀死/重复任务。需要保存快照时使用 `--output` 指向未存在的JSON文件；后台任务有PID时观察同一任务，PID消失后先审查已有部分结果与可支持的断点恢复。截止后仅作缓存审查。
+
+新增几何任务阶段（11月30日21:19 JST）：20屋按固定几何规则检查45个源裁剪，12屋各得到1条新起终点任务（train9/validation1/test2），完整9实体、扫掠、速率及穿口参考复核均通过。它们不是录制数据的新训练标签；另冻结12任务同条件v11四方法×A/B执行比较。统一上限280步来自最长135次参考状态转移的两倍向上取整，不以网络表现选任务。几何参考可行不等于实际闭环成功。
+
+观测支持诊断阶段（11月30日21:25 JST）：第一条扫描41帧逐状态/整机扫掠/请求相机位姿审计通过，并从实际RGB-D重新构建每个历史前缀，与保存的原始体素证据完全一致；先验仍单独保存。该路线local_history128的A已完成且独立整机审计通过（38次执行、扫掠净空下界3.8037cm），全组尚未完成。它使用额外认证45cm起始安全区和历史扫描，不能称为单帧视觉基线；其改善支持观测覆盖瓶颈，但不证明NN收益。
+
+新增任务元数据审计（11月30日21:40 JST）：原12任务继承的旧录制帧、旧目标teacher缓存及“范围内”描述已移入来源记录，修正版保持起终点、初始机构、mesh及几何参考完全相同，且在执行前修正。全量训练位姿实测最大目标距离1.90066m；12任务中9条初始距离超出此范围、仅3条在范围内，必须分组，不能将长距离泛化误差混作绕障收益。另按同一几何规则筛选距离≤训练实测上限的独立任务组，不删除原OOD任务、不按网络结果挑选。训练位姿约12.34%在目标20cm内，不能声称近目标输入完全缺失。
+
+可视化补充（11月30日21:45 JST）：当前研究的`visuals-firstcase`保存首个完整训练任务四方法A/B对照视频（A41帧、B80帧，实际RGB-D/9实体状态/未执行预览区分，终止缺观测明确留白），解码帧数核实通过。它只覆盖一个任务，不作为总体收益证据。在线W&B只读登录检查通过，但本轮尚无新Run或训练。
+
+范围内补充筛选（11月30日21:50 JST）：9屋9条距离范围内任务通过独立完整机构参考复核（train6/validation1/test2）；其中3条与旧12任务的实际输入相同，明确复用而不重复执行。合并冻结为18条不同任务、12屋，初始距离范围内9条、距离OOD9条；每组分开报告，同条件四方法A/B排队执行。81份旧结果/输入SHA、7项本轮保护输入均未改，20屋632路线19393帧引用的80178个文件及20个房屋模型存在且非空；这是存在性/选定哈希审计，不是全体原始RGB-D逐字节重哈希或独立几何认证。
+
+终点邻域补充审计（11月30日晚）：不改变10cm主标准，对已完成两条训练路线的实际执行前缀统计发现，NN四回合都曾进入20cm邻域且当时九实体已经穿过窄口；35cm邻域则有回合整机尚未完全穿过。该统计不是新停止/制动控制器验证，不作为实飞或总体成功率，也不据此证明优于地图teacher。它说明仅为终点17cm偏差而重训并非“能穿缝”目标的必需步骤；优先等待需绕障任务与关键方向误差证据。
+
+近域对齐后续状态：固定24帧label小试与可复用生成器逐数组一致；独立训练/验证叠加层正在生成，测试屋排除，RGB-D不复制、原标签不改。现有76784模型在这24帧近域点方向均值约22.98°、原可见点约8.98°，只作为pilot诊断。近域采样器保持512查询预算，替换最后128个非时序锚点槽；原可见轨迹ID、positions及原查询RNG推进不变，隐藏近域点不新增时序观测。尚未启动训练或新W&B Run。

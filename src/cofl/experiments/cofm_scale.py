@@ -34,7 +34,7 @@ def main():
   teacher='fixed world field; depth masks supervision only',camera_height_m=.2,
   frame_relation='same world_index across adjacent frames',routes=[],source_scenes=['17DRP5sb8fy'],
   split='held-out routes with goal 0.5m spatial-cell hashing; no cross-scene generalization claim',
-  max_bytes=50000000000,data_budget_bytes=40000000000)
+  max_bytes=100000000000,data_budget_bytes=40000000000)
  used_goals=set();used_tasks=set();attempts=0
  def status(stage,**extra):
   atomic_json(out/'pipeline-status.json',dict(stage=stage,pid=os.getpid(),routes=len(manifest['routes']),
@@ -43,7 +43,8 @@ def main():
   status('collecting')
   while len(manifest['routes'])<a.routes and attempts<max(1000,a.routes*30):
    attempts+=1
-   if size(out)+512000000>40000000000:break
+   from cofl.experiments.cofm_storage import measure_storage
+   if measure_storage(Path.cwd())['bytes']+512000000>98_000_000_000:break
    start,goal=free[rng.integers(len(free),size=2)]
    distance=np.linalg.norm(start-goal)
    if not 1.5<=distance<=7.:continue
@@ -85,8 +86,8 @@ def main():
    status('training',training_pid=child.pid,command=command,
     approximate_finish_jst=(datetime.now(timezone.utc)+timedelta(hours=a.hours)).astimezone(ZoneInfo('Asia/Tokyo')).isoformat())
    while child.poll() is None:
-    if size(out)>49000000000:
-     child.terminate();raise RuntimeError('49GB guard reached; training terminated with space for final checkpoints')
+    if measure_storage(Path.cwd())['bytes']>99_000_000_000:
+     child.terminate();raise RuntimeError('99GB guard reached; training terminated with space for final checkpoints')
     time.sleep(30)
    if child.returncode:raise RuntimeError(f'Training failed: exit {child.returncode}; inspect training.log')
   status('completed')

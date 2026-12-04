@@ -168,8 +168,9 @@ def main():
     secondary=sum(r['house_id']==scene and r['width_bucket']=='85-110cm' for r in manifest['routes'])
     if h['candidates'][ci]['width_bucket']=='85-110cm' and secondary>=max(1,int(a.routes_per_house*.25)):continue
     completed.add(key);atomic_json(attempts_file,sorted(completed))
-    reserved=directory_bytes(root)+max(0,7100000000-directory_bytes(root/'assets'))+1000000000
-    if reserved>43000000000:
+    from cofl.experiments.cofm_storage import measure_storage
+    reserved=measure_storage(Path.cwd())['bytes']+max(0,7100000000-directory_bytes(root/'assets'))+1000000000
+    if reserved>100000000000:
      atomic_json(root/'collection-stop.json',dict(reason='capacity reserve reached',reserved_bytes=reserved));return
     print('Collecting',key,house_split(scene),flush=True)
     try:route=crop_and_collect(root,h,ci,variant,manifest)

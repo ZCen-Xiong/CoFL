@@ -57,7 +57,7 @@ def cached_topdown(pathfinder,cache,signature,resolution,floor,tolerance):
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument('--mode',choices=['import','render','survey','probe'],required=True)
+    p.add_argument('--mode',choices=['import','render','render-stream','survey','probe'],required=True)
     p.add_argument('--scene',required=True)
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--floor',type=float,default=0)
@@ -76,7 +76,7 @@ def main():
     b=habitat_sim.SimulatorConfiguration();b.scene_id=args.scene;b.enable_physics=False
     if args.scene_dataset:b.scene_dataset_config_file=args.scene_dataset
     specs=[]
-    if args.mode in ('render','probe'):
+    if args.mode in ('render','render-stream','probe'):
         kinds=[('depth',habitat_sim.SensorType.DEPTH)] if args.mode=='probe' else [('rgb',habitat_sim.SensorType.COLOR),('depth',habitat_sim.SensorType.DEPTH)]
         for name,kind in kinds:
             spec=habitat_sim.CameraSensorSpec();spec.uuid=name;spec.sensor_type=kind
@@ -161,18 +161,30 @@ def main():
             (args.output/'probe-depths.json').write_text(json.dumps(values))
         else:
             from PIL import Image
-            poses=json.loads(args.poses.read_text())
-            for index,pose in enumerate(poses):
+            def capture(pose, output, index):
                 state=habitat_sim.AgentState();state.position=np.asarray(pose['position_habitat'],np.float32)
                 state.rotation=quat_from_coeffs(pose.get('rotation_xyzw_habitat',[0,0,0,1]))
                 sim.get_agent(0).set_state(state,reset_sensors=True)
                 obs=sim.get_sensor_observations();raw=np.asarray(obs['depth'],np.float32)
                 valid=np.isfinite(raw)&(raw>=.05)&(raw<15*(1-1e-6))
                 depth=np.where(valid,raw,0).astype(np.float32);stem=f'{index:06d}'
-                np.save(args.output/(stem+'-depth.npy'),depth,allow_pickle=False)
-                np.save(args.output/(stem+'-valid.npy'),valid,allow_pickle=False)
-                Image.fromarray(np.asarray(obs['rgb'])[:,:,:3]).save(args.output/(stem+'-rgb.png'))
-            (args.output/'poses.json').write_text(json.dumps(poses,indent=2))
+                np.save(output/(stem+'-depth.npy'),depth,allow_pickle=False)
+                np.save(output/(stem+'-valid.npy'),valid,allow_pickle=False)
+                Image.fromarray(np.asarray(obs['rgb'])[:,:,:3]).save(output/(stem+'-rgb.png'))
+            if args.mode=='render-stream':
+                for line in sys.stdin:
+                    request=json.loads(line)
+                    folder=args.output/request['frame']
+                    folder.mkdir()
+                    pose=request['pose']
+                    (folder/'requested-poses.json').write_text(json.dumps([pose]))
+                    capture(pose,folder,0)
+                    (folder/'complete').touch()
+            else:
+                poses=json.loads(args.poses.read_text())
+                for index,pose in enumerate(poses):
+                    capture(pose,args.output,index)
+                (args.output/'poses.json').write_text(json.dumps(poses,indent=2))
     finally:sim.close()
 
 

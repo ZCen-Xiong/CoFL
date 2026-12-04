@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 from cofl.experiments.cofm_multiscene_collect import house_split,directory_bytes
 from cofl.runtime.temporal_field import world_vectors
+from cofl.experiments.cofm_storage import measure_storage
 from cofl.experiments.cofm_long_train import atomic_json
 from cofl.experiments.cofm_screen import PROBE_VERSION
 
@@ -56,7 +57,7 @@ def audit(root):
   paired_transition_count=paired,unpaired_transition_count=len(unpaired),unpaired_transitions=unpaired,
   paired_transition_coverage=paired/max(1,paired+len(unpaired)),
   new_root_bytes=directory_bytes(root),all_cofm_artifact_bytes=directory_bytes(root.parent),
-  failures=failures,passed=not failures and max_teacher_error<1e-5 and directory_bytes(root.parent)<50000000000)
+  failures=failures,passed=not failures and max_teacher_error<1e-5 and measure_storage(Path.cwd(),refresh=True)['under_limit'])
  atomic_json(root/'dataset-audit.json',result);print(json.dumps(result),flush=True);return result
 
 

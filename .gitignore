@@ -39,6 +39,7 @@ local/
 # Local test suites and development tools
 tests/
 /tools/
+/.cofm-scratch/
 /app/playwright.config.ts
 # Studio build outputs and browser test artifacts
 node_modules/

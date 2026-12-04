@@ -15,13 +15,9 @@ from cofl.training.cofm_tracking import CofMTracker
 
 
 def capacity(root):
-    """Conservative upper bound includes entire Python/Habitat environments."""
-    paths=[root/'artifacts/cof-m',root/'.venv',root/'.habitat',root/'src',root/'docs',root/'reproduce']
-    values={}
-    for path in paths:
-        if path.exists():values[str(path)]=int(subprocess.check_output(['du','-sb',str(path)],text=True).split()[0])
-    return dict(bytes=sum(values.values()),limit_bytes=50_000_000_000,components=values,
-                scope='All CoF-M artifacts plus entire venv/Habitat environments, source, docs and tests; conservative apparent bytes')
+    """Shared 100GB allocated/apparent inode-union accounting."""
+    from cofl.experiments.cofm_storage import measure_storage
+    return measure_storage(root)
 
 
 def independent_child_environment():
@@ -157,7 +153,7 @@ def run(a):
     def command(module,args):
         if time.time()>=end.timestamp():raise TimeoutError('Deadline reached: no new experiment started')
         usage=capacity(root);atomic_json(out/'capacity-latest.json',usage)
-        if usage['bytes']>48_000_000_000:raise RuntimeError('Less than 2GB headroom: preserve data and baselines; inspect only this run temporary predictions')
+        if usage['bytes']>98_000_000_000:raise RuntimeError('Less than 2GB headroom: preserve data and baselines; inspect only this run temporary predictions')
         cmd=[py,'-u','-m',module,*map(str,args)]
         print('EXEC '+subprocess.list2cmdline(cmd),flush=True)
         child=subprocess.Popen(cmd,env=independent_child_environment())

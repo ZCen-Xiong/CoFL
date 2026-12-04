@@ -1,5 +1,6 @@
 """Resumable, online-only, frame-budget-matched rolling-window training."""
 import argparse
+from copy import deepcopy
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -17,6 +18,7 @@ from cofl.training.cofm_temporal import SequenceData
 from cofl.training.cofm_tracking import CofMTracker
 from cofl.training.cofm_window import WindowIndex, sample_window, freeze_batch_norm_statistics, backward_window_batch, deterministic_training_pooling
 from cofl.experiments.cofm_long_train import atomic_json, atomic_torch, save_policy
+from cofl.experiments.cofm_storage import require_headroom
 
 
 def sha(path):
@@ -32,6 +34,8 @@ def source_identity():
 
 
 def run(a):
+    require_headroom(Path.cwd(),reserve_bytes=2_000_000_000)
+    if a.resume and a.resume_from:raise ValueError('Choose an in-place resume or a checkpoint fork')
     if a.frame_batch%a.window_length:raise ValueError('Effective frame batch must be divisible by window length')
     if a.steps<1 or a.max_seconds<=0:raise ValueError('Explicit positive update and time bounds required')
     if a.max_seconds>600 and not a.deadline:raise ValueError('Long training requires an explicit timezone-aware deadline')
@@ -50,6 +54,12 @@ def run(a):
         deterministic_algorithms=True,cublas_workspace_config=':4096:8',
         training_pooling='mathematically equivalent disjoint avg pooling for divisible adaptive pool stages; unchanged checkpoint keys',
         deployment='unchanged single-frame RGB-D + numeric goal + query; no history input')
+    metadata=out/'resume-origin.json'
+    if a.resume_from:
+        if (out/'resume.pt').exists():raise FileExistsError('Fork must use a fresh output')
+        config['source_checkpoint_sha256']=sha(a.resume_from)
+    elif a.resume and metadata.exists():
+        config['source_checkpoint_sha256']=json.loads(metadata.read_text())['sha256']
     if a.resume and json.loads((out/'config.json').read_text())!=config:
         raise ValueError('Immutable training configuration/source mismatch; preserve run and create a new experiment')
     os.environ['CUBLAS_WORKSPACE_CONFIG']=':4096:8'
@@ -64,9 +74,23 @@ def run(a):
     optimizer=torch.optim.AdamW(model.parameters(),lr=a.lr,weight_decay=1e-4)
     order_rng=np.random.default_rng(a.seed);query_rng=np.random.default_rng(a.seed+1)
     step=cursor=epoch=windows_seen=frames_seen=0;order=[];elapsed_before=0.;unique_frames=set()
-    if a.resume:
-        state=torch.load(out/'resume.pt',map_location='cpu',weights_only=True)
-        if state['config']!=config:raise ValueError('Checkpoint identity mismatch')
+    if a.resume or a.resume_from:
+        state=torch.load(a.resume_from or out/'resume.pt',map_location='cpu',weights_only=True)
+        if a.resume_from:
+            source=state['config']; ignored={'code','initial','initial_sha256','source_checkpoint_sha256'}
+            if (state['format']!='cofm_window_resume_v1' or state['scheduler'] is not None
+                    or {k:v for k,v in source.items() if k not in ignored} != {k:v for k,v in config.items() if k not in ignored}):
+                raise ValueError('Source checkpoint training or data configuration mismatch')
+            for path,digest in source['code']['files'].items():
+                if path!=str(Path(__file__).resolve().relative_to(Path(__file__).resolve().parents[3])) and config['code']['files'].get(path)!=digest:
+                    raise ValueError(f'Source checkpoint code mismatch: {path}')
+            if not all(torch.equal(value.cpu(),state['state_dict'][name]) for name,value in model.state_dict().items()):
+                raise ValueError('Provide the policy snapshot paired with the source resume')
+            if sorted(state['order'])!=list(range(len(windows))) or not 0<=state['cursor']<=len(windows):
+                raise ValueError('Invalid source window sampler state')
+            atomic_json(metadata,dict(path=str(a.resume_from.absolute()),sha256=config['source_checkpoint_sha256'],
+                step=state['step'],cursor=state['cursor'],original_configuration=source))
+        elif state['config']!=config:raise ValueError('Checkpoint identity mismatch')
         model.load_state_dict(state['state_dict']);optimizer.load_state_dict(state['optimizer'])
         order_rng.bit_generator.state=state['order_rng'];query_rng.bit_generator.state=state['query_rng']
         torch.set_rng_state(state['torch_rng'])
@@ -89,6 +113,7 @@ def run(a):
     started=time.monotonic();last_save=started;initial_step=step;last={}
     def elapsed():return elapsed_before+time.monotonic()-started
     def snapshot(kind):
+        require_headroom(Path.cwd(),reserve_bytes=1_000_000_000)
         if a.device.startswith('cuda'):torch.cuda.synchronize()
         atomic_torch(out/'resume.pt',dict(format='cofm_window_resume_v1',config=config,
             state_dict=model.state_dict(),optimizer=optimizer.state_dict(),
@@ -114,6 +139,9 @@ def run(a):
         snapshot('running')
         while step<a.steps and time.monotonic()-started<a.max_seconds and not stop[0] and (deadline is None or time.time()<deadline.timestamp()):
             # Checkpoint boundaries are complete optimizer updates, never half accumulated gradients.
+            previous = (order,cursor,epoch,deepcopy(order_rng.bit_generator.state),
+                        deepcopy(query_rng.bit_generator.state),torch.get_rng_state(),
+                        torch.cuda.get_rng_state_all() if a.device.startswith('cuda') else [])
             samples=[]
             for _ in range(a.frame_batch//a.window_length):
                 if cursor==len(order):
@@ -124,6 +152,15 @@ def run(a):
             optimizer.zero_grad(set_to_none=True)
             last=backward_window_batch(model,data,samples,a.device,a.temporal_weight)
             norm=torch.nn.utils.clip_grad_norm_(model.parameters(),1.,error_if_nonfinite=True)
+            if (stop[0] or time.monotonic()-started>=a.max_seconds
+                    or (deadline is not None and time.time()>=deadline.timestamp())):
+                order,cursor,epoch,order_state,query_state,torch_state,cuda_state=previous
+                order_rng.bit_generator.state=order_state;query_rng.bit_generator.state=query_state
+                torch.set_rng_state(torch_state)
+                if cuda_state:torch.cuda.set_rng_state_all(cuda_state)
+                optimizer.zero_grad(set_to_none=True)
+                last={}
+                break
             optimizer.step();step+=1;windows_seen+=len(samples);frames_seen+=last['frame_encodes']
             for sample in samples:unique_frames.update(sample['frame_ids'])
             if step%10==0 or step==a.steps:
@@ -151,6 +188,7 @@ def main():
     p.add_argument('--temporal-weight',type=float,default=2.);p.add_argument('--steps',type=int,required=True)
     p.add_argument('--max-seconds',type=float,required=True);p.add_argument('--deadline')
     p.add_argument('--checkpoint-seconds',type=float,default=120);p.add_argument('--resume',action='store_true')
+    p.add_argument('--resume-from',type=Path,help='Fork a complete rolling-window checkpoint into a fresh run')
     p.add_argument('--device',default='cuda');p.add_argument('--wandb-entity',default='zicenxiong42-the-university-of-tokyo')
     run(p.parse_args())
 
