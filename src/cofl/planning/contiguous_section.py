@@ -45,9 +45,48 @@ from cofl.planning.forward_endpoint_flow import _span
 @dataclass(frozen=True)
 class ContiguousConfig(TwinHistoryConfig):
     twin: bool = True
+    # User design (restated 2026-12-04 21:30 JST): the twin goals sit on the goal perpendicular at half the
+    # *current* Arm2/4 outer span on each side ("arm length" = actual arm length), not at a fixed twin_offset_m.
+    twin_offset_from_span: bool = False
     # User authorization for this study: contact at 0 distance allowed, no penetration.
     measured_clearance_m: float = 0.
     contact_clearance_m: float = 0.
+    # Implementation choice (overnight-20261205, B1): once the measured clearance of the current pose is below
+    # measured_clearance_m, every sweep starting there is below the margin too, so all motions (even ones moving
+    # away) were refused: the "graze deadlock".  With the hysteresis a motion is admissible when its sweep stays
+    # >= min(margin, c0) - margin_hysteresis_tol_m (never below contact_clearance_m) and its end pose is no closer
+    # than min(margin, c0); c0 is the measured clearance of the current pose.
+    margin_hysteresis: bool = False
+    margin_hysteresis_tol_m: float = .001
+    # Implementation choice (overnight-20261205, B4): when every forward candidate is measured-blocked, try the
+    # same short stride turned by repair_angles_deg off the goal axis (both sides) combined with a yaw change of
+    # repair_yaw_deg and a held or contracting span; the most forward-progressing measured-safe one is executed.
+    clearance_repair: bool = False
+    # Implementation choice (overnight-20261205, B5): evaluator-side measured map that also requires every body
+    # point to lie in known-free space (camera frustum before the first hit, or an occupied body footprint).
+    known_free: bool = False
+    # B6: with known_free, keep every observed depth hit (no 18-frame window).
+    persistent_map: bool = False
+    # B16: the start look-around frames also enter the field history (network/teacher fields of those frames).
+    lookaround_history: bool = False
+    # B17: see ChordFlowPlanner.qualifying_sections.
+    corridor_min_width_retry: bool = False
+    # B18: start look-around offsets (deg); B5-B17 used (45, -45, 90, -90).  Smaller offsets help confined starts
+    # where the larger in-place rotations are not truth-safe.
+    lookaround_offsets_deg: tuple = (45., -45., 90., -90.)
+    repair_angles_deg: tuple = (0., 10., 20., 35., 50., 70.)
+    repair_yaw_deg: tuple = (0., 2., 4., 8.)
+    # B7: failure stages after which the clearance repair is tried (B4-B6: measured collision only).
+    repair_on: tuple = ("collision_measured",)
+    # B8: also offer a widening Arm2/4 span (shortens Arm1/3 through the coupling) and cap the stride list.
+    repair_widen: bool = False
+    # B11: also try the clearance repair when the terminal approach (within terminal_approach_m) is blocked.
+    repair_terminal: bool = False
+    # B13: rank repair candidates by progress toward the reference midline point repair_axis_lookahead_m ahead
+    # (the chord-flow corridor + streamline reference of this period) instead of the straight goal axis.
+    repair_axis: str = "goal"
+    repair_axis_lookahead_m: float = .30
+    repair_stride_fractions: tuple = ()
     start_align: bool = True
     history_frames: int = 8
     preroll_frames: int = 8
@@ -188,6 +227,20 @@ class ContiguousSectionPlanner(TwinHistoryPlanner):
                          tips_station_m=s0, history_frames_available=self._history_count,
                          goals_world=self._goals.tolist(), twin=cfg.twin)
 
+    def _blocked(self, states, observed):
+        cfg = self.config
+        if not cfg.margin_hysteresis or observed is None or len(states) < 2:
+            return super()._blocked(states, observed)
+        g = self.geometry
+        static = lambda x: float(observed.swept_lower_bounds(g, x, [x])[0])
+        c0 = static(states[0])
+        if c0 >= cfg.measured_clearance_m:
+            return super()._blocked(states, observed)
+        floor = max(cfg.contact_clearance_m, min(cfg.measured_clearance_m, c0) - cfg.margin_hysteresis_tol_m)
+        if any(observed.swept_lower_bounds(g, a, [b])[0] < floor for a, b in zip(states, states[1:])):
+            return True
+        return static(states[-1]) < min(cfg.measured_clearance_m, c0)
+
     def plan(self, state, field, observed=None, *, goal, feedback_speed=None, history=None, **kwargs):
         cfg = self.config
         goal = np.asarray(goal, float)
@@ -199,7 +252,9 @@ class ContiguousSectionPlanner(TwinHistoryPlanner):
         normal = np.array([-axis[1], axis[0]])
         if (actual[1] - actual[0]) @ normal < 0:
             normal = -normal
-        self._goals = (np.array([goal - cfg.twin_offset_m * normal, goal + cfg.twin_offset_m * normal])
+        offset = self.geometry.outer_spans(state.q)[1] / 2 if cfg.twin_offset_from_span else cfg.twin_offset_m
+        self._twin_offset = float(offset)
+        self._goals = (np.array([goal - offset * normal, goal + offset * normal])
                        if cfg.twin else np.array([goal, goal]))
         current = [field(g) for g in self._goals] if cfg.twin else [field(goal)] * 2
         past = ([history(g) if history is not None else [] for g in self._goals] if cfg.twin
@@ -212,6 +267,7 @@ class ContiguousSectionPlanner(TwinHistoryPlanner):
         self._path_sources = None
         self._chain = None
         self._observed = observed
+        self._ref_mids = None
         scan_goal, scan_info = goal, None
         if cfg.scan_axis == "cog_streamline" and np.linalg.norm(delta) > cfg.terminal_approach_m:
             scan_goal, scan_info = self._streamline_scan_goal(state, goal, field, history)
@@ -231,6 +287,14 @@ class ContiguousSectionPlanner(TwinHistoryPlanner):
                 trace, target = yielded, ytarget
             else:
                 trace["lateral_yield"] = yielded.get("search")
+        if target is None and cfg.clearance_repair and np.linalg.norm(delta) > cfg.terminal_approach_m and \
+                trace.get("failure_stage") in cfg.repair_on:
+            repaired, rtarget = self._clearance_repair(state, goal, observed, feedback_speed)
+            repaired["forward_attempt"] = {k: trace.get(k) for k in ("status", "failure_stage", "seed", "search")}
+            if rtarget is not None:
+                trace, target = repaired, rtarget
+            else:
+                trace["clearance_repair"] = repaired.get("search")
         if target is None or trace.get("decision") != "lateral_yield":
             self._yield_side = None
         if target is None and trace.get("failure_stage") != "seed" and \
@@ -238,9 +302,15 @@ class ContiguousSectionPlanner(TwinHistoryPlanner):
             terminal, target = self.terminal(state, goal, observed, feedback_speed)
             terminal["first_section"] = trace
             trace = terminal
+            if target is None and cfg.clearance_repair and cfg.repair_terminal:
+                repaired, rtarget = self._clearance_repair(state, goal, observed, feedback_speed)
+                if rtarget is not None:
+                    repaired["terminal_attempt"] = {k: trace.get(k) for k in ("status", "failure_stage", "search")}
+                    trace, target = repaired, rtarget
         if scan_info is not None:
             trace["scan_axis"] = scan_info
         trace["goals_world"] = self._goals.tolist()
+        trace["twin_offset_m"] = self._twin_offset
         trace["history_frames_used"] = self._history_count
         if self._path_sources is not None:
             trace["integration_point_sources"] = self._path_sources
@@ -285,6 +355,73 @@ class ContiguousSectionPlanner(TwinHistoryPlanner):
         info.update(used=True, angle_to_goal_line_deg=float(np.degrees(np.arctan2(
             axis[0] * direction[1] - axis[1] * direction[0], axis @ direction))))
         return state.xy + length * direction, info
+
+    def _clearance_repair(self, state, goal, observed, feedback_speed):
+        trace, target = self._clearance_repair_once(state, goal, observed, feedback_speed)
+        if target is None and self.config.repair_axis == "goal_then_reference":
+            self._repair_axis_override = "reference"
+            try:
+                second, target = self._clearance_repair_once(state, goal, observed, feedback_speed)
+            finally:
+                self._repair_axis_override = None
+            second["goal_axis_attempt"] = trace.get("search")
+            trace = second
+        return trace, target
+
+    def _clearance_repair_once(self, state, goal, observed, feedback_speed):
+        cfg, g = self.config, self.geometry
+        from cofl.planning.dual_endpoint_tracking import bridge_violations
+        actual = g.pair_from_state(state, 1)
+        width = float(_span(actual))
+        axis = (goal - state.xy) / np.linalg.norm(goal - state.xy)
+        axis_source = "goal"
+        mids = getattr(self, "_ref_mids", None)
+        if (cfg.repair_axis == "reference" or getattr(self, "_repair_axis_override", None) == "reference") \
+                and mids is not None and len(mids) >= 2:
+            centre = actual.mean(axis=0)
+            arc = np.r_[0., np.cumsum(np.linalg.norm(np.diff(mids, axis=0), axis=1))]
+            arc = arc + float(np.linalg.norm(mids[0] - centre))
+            target = np.array([np.interp(cfg.repair_axis_lookahead_m, arc, mids[:, k]) for k in (0, 1)])
+            if np.linalg.norm(target - centre) > .05:
+                axis, axis_source = (target - centre) / np.linalg.norm(target - centre), "reference"
+        normal = np.array([-axis[1], axis[0]])
+        requested, source = self._requested_stride(feedback_speed)
+        step = cfg.search.span_rate_m_s * cfg.period_s * .999
+        widths = {width, max(cfg.min_outer_span_m, width - step)}
+        if cfg.repair_widen:
+            widths.add(min(float(g.outer_spans(-g.q_limit_m)[1]) - 1e-3, width + step))
+        widths = sorted(widths, reverse=True)
+        nominal = max(min(max(requested, cfg.restart_stride_m), cfg.search.speed_m_s * cfg.period_s), 1e-3)
+        strides = self._strides(requested)
+        if cfg.repair_stride_fractions:
+            cap = cfg.search.speed_m_s * cfg.period_s
+            strides = sorted({round(min(max(requested, cfg.restart_stride_m) * f, cap), 6)
+                              for f in cfg.repair_stride_fractions}, reverse=True)
+        rejected, scored = Counter(), []
+        for angle in cfg.repair_angles_deg:
+            for side in ((1.,) if angle == 0 else (1., -1.)):
+                a = np.radians(angle) * side
+                direction = np.cos(a) * axis + np.sin(a) * normal
+                for yaw in cfg.repair_yaw_deg:
+                    for yside in ((1.,) if yaw == 0 else (1., -1.)):
+                        dang = np.radians(yaw) * yside
+                        for dist in strides:
+                            for w_end in widths:
+                                c = self._candidate(actual, width, w_end, direction, dist, dang, axis,
+                                                    "clearance_repair",
+                                                    dict(profile=dict(repair_angle_deg=float(angle * side),
+                                                                      repair_yaw_deg=float(yaw * yside))),
+                                                    nominal=nominal)
+                                bad = bridge_violations(g, c["tips"], cfg.dt_s, cfg)
+                                if bad:
+                                    rejected.update(bad)
+                                    continue
+                                scored.append((-round(c["progress"], 4), angle, yaw, -w_end, c))
+        scored.sort(key=lambda x: x[:4])
+        trace = dict(speed_reference_source=source, requested_distance_m=float(requested), repair_axis=axis_source)
+        trace, target = self._propose(trace, [x[-1] for x in scored], observed, rejected, axis)
+        trace["failure_stage"] = None if target is not None else "collision_measured"
+        return trace, target
 
     def _lateral_yield(self, state, goal, observed, feedback_speed):
         cfg, g = self.config, self.geometry

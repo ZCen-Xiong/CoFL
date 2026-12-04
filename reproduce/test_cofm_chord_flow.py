@@ -153,3 +153,18 @@ def test_cross_footprint_corridor_narrow_opening():
     assert trace["seed"]["cross_reach_m"] == pytest.approx(.785 - GEOMETRY.outer_spans(START.q)[1] / 2, abs=1e-6)
     state, traces = rollout(jambs(.12), .12, config)
     assert np.linalg.norm(GOAL - state.xy) <= .10, traces[-1].get("status")
+
+
+def test_twin_goals_follow_the_current_arm_span():
+    config = ChordFlowConfig(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead",
+                             measured_clearance_m=.01, twin_offset_from_span=True)
+    trace, _ = plan_once(ChordFlowPlanner(GEOMETRY, config), jambs(), 0.)
+    goals = np.asarray(trace["goals_world"])
+    span = GEOMETRY.outer_spans(START.q)[1]
+    assert abs(span - .80) > .01  # the fixed 0.40 m offset would not match this span
+    assert np.allclose(np.linalg.norm(goals - GOAL, axis=1), span / 2)
+    assert np.allclose(goals.mean(axis=0), GOAL) and trace["twin_offset_m"] == pytest.approx(span / 2)
+    fixed, _ = plan_once(ChordFlowPlanner(GEOMETRY, ChordFlowConfig()), jambs(), 0.)
+    assert np.allclose(np.linalg.norm(np.asarray(fixed["goals_world"]) - GOAL, axis=1), .40)
+    state, traces = rollout(jambs(0.), 0., config)
+    assert np.linalg.norm(GOAL - state.xy) <= .10, traces[-1].get("status")

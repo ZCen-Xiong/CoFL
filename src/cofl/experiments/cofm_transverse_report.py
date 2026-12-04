@@ -347,6 +347,18 @@ def audit_episode(case, episode, protocol=None):
                         seed["distance_m"] > seed["chain_end_station_m"] + NUM_TOL:
                     tick_issues.append("contiguous seed geometry differs from the feedback section")
                 checks["contiguous_seed_geometry"] += 1
+                if plan.get("goals_world") is not None:
+                    # Twin goals: on the goal perpendicular, symmetric about the goal, at the declared offset
+                    # (half the current Arm2/4 span with twin_offset_from_span, else twin_offset_m; 0 without twin).
+                    config = (protocol or {}).get("dual_configs", {}).get(episode["method"], {})
+                    offset = (GEOMETRY.outer_spans(state.q)[1] / 2 if config.get("twin_offset_from_span")
+                              else config.get("twin_offset_m", .40) if config.get("twin", True) else 0.)
+                    goals = np.asarray(plan["goals_world"], dtype=float)
+                    if not (np.allclose(np.linalg.norm(goals - goal, axis=1), offset, atol=NUM_TOL, rtol=0)
+                            and np.allclose((goals - goal) @ axis, 0., atol=NUM_TOL, rtol=0)
+                            and np.allclose(goals.mean(axis=0), goal, atol=NUM_TOL, rtol=0)):
+                        tick_issues.append("twin goals differ from the declared offset on the goal perpendicular")
+                    checks["twin_goal_geometry"] += 1
             elif seed.get("scheme") == "history_tip":
                 # History-frame tip seeds: each seed lies within the declared radius of its measured tip.
                 radius = (protocol or {}).get("dual_configs", {}).get(episode["method"], {}).get("tip_seed_radius_m", .10)

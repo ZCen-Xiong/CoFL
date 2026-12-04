@@ -147,6 +147,75 @@ CONTIG_METHODS = {
     # Post-lock development (12:20 JST, dev / train+validation only): seen-tip check (named variant, not preregistered).
     "cflow_dp_m10_seen": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead",
                                             measured_clearance_m=.01, seen_tips=True)),
+    # User design restated 21:30 JST: twin goals at +/- half the current Arm2/4 span (fixes the fixed 0.40 m offset).
+    "cflow_dp_m10_span": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead",
+                                            measured_clearance_m=.01, twin_offset_from_span=True)),
+    # overnight-20261205 B1 (implementation choice): margin hysteresis against the graze deadlock.
+    "cflow_dp_m10_span_hyst": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead",
+                                               measured_clearance_m=.01, twin_offset_from_span=True,
+                                               margin_hysteresis=True)),
+    "cflow_dp_m10_span_hyst_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True,
+                                                                pursuit_mode="lookahead", measured_clearance_m=.01,
+                                                                twin_offset_from_span=True, margin_hysteresis=True)),
+    # overnight-20261205 B3 (existing lateral yield) and B4 (clearance repair); implementation choices.
+    "cflow_dp_m10_span_y": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", measured_clearance_m=.01, twin_offset_from_span=True, lateral_yield=True)),
+    "cflow_dp_m10_span_y_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", measured_clearance_m=.01, twin_offset_from_span=True, lateral_yield=True)),
+    "cflow_dp_m10_span_rep": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", measured_clearance_m=.01, twin_offset_from_span=True, clearance_repair=True)),
+    "cflow_dp_m10_span_rep_kf": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", measured_clearance_m=.01, twin_offset_from_span=True, clearance_repair=True, known_free=True)),
+    "cflow_dp_m10_span_rep_kfp": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", measured_clearance_m=.01, twin_offset_from_span=True, clearance_repair=True, known_free=True, persistent_map=True)),
+    "cflow_dp_m10_span_rep7_kfp": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", measured_clearance_m=.01, twin_offset_from_span=True, clearance_repair=True, known_free=True, persistent_map=True, repair_on=("collision_measured", "no_forward_progress", "integration_support"))),
+    "cflow_dp_m10_span_rep7_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", measured_clearance_m=.01, twin_offset_from_span=True, clearance_repair=True, repair_on=("collision_measured", "no_forward_progress", "integration_support"))),
+    "cflow_dp_m10_span_rep8_kfp": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", measured_clearance_m=.01, twin_offset_from_span=True, clearance_repair=True, known_free=True, persistent_map=True, repair_on=("collision_measured", "no_forward_progress", "integration_support"), repair_widen=True, repair_angles_deg=(0., 10., 20., 35., 50., 70., 90., 110.), repair_yaw_deg=(0., 3., 6., 8.5), repair_stride_fractions=(1., .5, .25))),
+    "cflow_dp_m10_span_rep8_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", measured_clearance_m=.01, twin_offset_from_span=True, clearance_repair=True, repair_on=("collision_measured", "no_forward_progress", "integration_support"), repair_widen=True, repair_angles_deg=(0., 10., 20., 35., 50., 70., 90., 110.), repair_yaw_deg=(0., 3., 6., 8.5), repair_stride_fractions=(1., .5, .25))),
+    # B9a: B6 + 2 cm reference-stride floor (min_moving_stride_m; the earlier named variant D).
+    "cflow_dp_m10_span_rep_kfp_sf": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", measured_clearance_m=.01, twin_offset_from_span=True, clearance_repair=True, known_free=True, persistent_map=True, min_moving_stride_m=.02)),
+    "cflow_dp_m10_span_rep_sf_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", measured_clearance_m=.01, twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02)),
+    # B10: B9a with a larger planner measured margin (1.5 / 2 cm).
+    "cflow_dp_m15_span_rep_kfp_sf": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, known_free=True, persistent_map=True, min_moving_stride_m=.02, measured_clearance_m=.015)),
+    "cflow_dp_m20_span_rep_kfp_sf": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, known_free=True, persistent_map=True, min_moving_stride_m=.02, measured_clearance_m=.02)),
+    # B11: B10 (1.5 cm) + clearance repair also in the terminal approach.
+    "cflow_dp_m15_span_rep_kfp_sf_t": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, known_free=True, persistent_map=True)),
+    "cflow_dp_m15_span_rep_sf_t_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True)),
+    # B12: B11 + wider start search for the first supported corridor row (0.30 -> 0.60 m lateral).
+    "cflow_dp_m15_span_rep_kfp_sf_t_w6": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, known_free=True, persistent_map=True, start_search_offset_m=.60)),
+    "cflow_dp_m15_span_rep_sf_t_w6_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60)),
+    # B13: B12 + repair ranked along the reference midline (0.30 m ahead) instead of the goal axis.
+    "cflow_dp_m15_b13": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, repair_axis="reference", known_free=True, persistent_map=True)),
+    "cflow_dp_m15_b13_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, repair_axis="reference")),
+    # B14: B12 + repair along the goal axis first, then along the reference midline if that fails.
+    "cflow_dp_m15_b14": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, repair_axis="goal_then_reference", known_free=True, persistent_map=True)),
+    "cflow_dp_m15_b14_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, repair_axis="goal_then_reference")),
+    # B15: B12 with a 2 cm planner margin.  B16: B12 + look-around frames in the field history.
+    "cflow_dp_m20_b12": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.02, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True)),
+    "cflow_dp_m15_b16": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, lookaround_history=True)),
+    "cflow_dp_m15_b16_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, lookaround_history=True)),
+    # B17: B12 + corridor search retried at the minimum Arm2/4 span when no row fits the current span.
+    "cflow_dp_m15_b17": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, corridor_min_width_retry=True, known_free=True, persistent_map=True)),
+    "cflow_dp_m15_b17_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, corridor_min_width_retry=True)),
+    # B18: B12 + additional smaller look-around offsets (25, 15 deg) for confined starts.
+    "cflow_dp_m15_b18": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, lookaround_offsets_deg=(45., -45., 90., -90., 25., -25., 15., -15.))),
+    # B19 sweep around B12 (implementation choices, one parameter each).
+    "cflow_dp_m15_b19_look20": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.20)),
+    "cflow_dp_m15_b19_hist16": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, history_frames=16)),
+    "cflow_dp_m15_b19_shift3": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, max_midpoint_shift_per_step_m=.03)),
+    "cflow_dp_m15_b19_ang90": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, repair_angles_deg=(0., 10., 20., 35., 50., 70., 90.))),
+    "cflow_dp_m15_b19_look20_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, pursuit_lookahead_m=.20)),
+    "cflow_dp_m15_b12_goaldir": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True)),
+    "cflow_dp_m15_b21_look15": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.15)),
+    "cflow_dp_m15_b21_look30": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.30)),
+    "cflow_dp_m20_b21_look20": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.02, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.20)),
+    "cflow_dp_m15_b21_look20_ss80": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.80, known_free=True, persistent_map=True, pursuit_lookahead_m=.20)),
+    "cflow_dp_m20_b21_look20_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.02, repair_terminal=True, start_search_offset_m=.60, pursuit_lookahead_m=.20)),
+    "cflow_dp_m20_b22_look30": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.02, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.30)),
+    "cflow_dp_m20_b22_look25": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.02, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.25)),
+    "cflow_dp_m25_b22_look20": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.025, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.20)),
+    "cflow_dp_m20_b21_look20_goaldir": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.02, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.20)),
+    "cflow_dp_m15_b20": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, span_recovery=True)),
+    "cflow_dp_m15_b20_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, span_recovery=True)),
+    "cflow_dp_m10_span_rep_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", measured_clearance_m=.01, twin_offset_from_span=True, clearance_repair=True)),
+    "cflow_dp_m10_span_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True,
+                                                           pursuit_mode="lookahead", measured_clearance_m=.01,
+                                                           twin_offset_from_span=True)),
     "cflow_dp_m10_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead",
                                                       measured_clearance_m=.01)),
 }
@@ -291,7 +360,21 @@ def episode(case,method,network,args,folder,deadline):
     else:
         p=WideStreamlineGuidance(GEOMETRY)
     measured=OracleSurfaces(world) if method.endswith("_teacher_oracle") else ObservedSurfaces(args.map_frames)
+    known_free=method in CONTIG_METHODS and getattr(dual_config(method),"known_free",False) and \
+        not method.endswith("_teacher_oracle")
+    look_history=method in CONTIG_METHODS and getattr(dual_config(method),"lookaround_history",False)
     teachers={}
+    def goaldir_field(state_,yaw_,frame_,goal_xy):
+        # Attribution control (overnight-20261205): the same per-frame query support as the network field,
+        # but every supported vector is the unit direction to this twin goal (no learned content).
+        goal_xy=np.asarray(goal_xy,float)
+        def sample(points):
+            points=np.atleast_2d(np.asarray(points,float))
+            d=goal_xy[None]-points
+            d=d/np.maximum(np.linalg.norm(d,axis=1,keepdims=True),1e-9)
+            return np.where(mask_query(points,state_,yaw_,frame_)[:,None],d,np.nan)
+        sample.query_supported=lambda points:mask_query(np.atleast_2d(np.asarray(points,float)),state_,yaw_,frame_)
+        return sample
     def teacher_field(state_,yaw_,frame_,goal_xy):
         # Privileged diagnostic: PointTeacher toward this (grid-snapped) goal, masked by the same per-frame
         # query support as the network field.
@@ -328,11 +411,17 @@ def episode(case,method,network,args,folder,deadline):
         start_alignment=dict(original=asdict(state),turn_rad=turn,rotation_sweep_clearance_m=sweep,applied=applied)
         if applied:
             state=AmbState(state.x,state.y,want,state.q)
+    if known_free:
+        from cofl.planning.known_free import KnownFreeSurfaces
+        measured=KnownFreeSurfaces(10**6 if dual_config(method).persistent_map else args.map_frames,origin=state.xy)
+        for pose in (poses if align and start_alignment and start_alignment["applied"] else [])+[state]:
+            measured.mark_body(GEOMETRY,pose)
     states=[state];records=[];status="step_limit"
     past_frames=[]   # (state, camera yaw, RGB-D) of earlier periods, newest last
     preroll_record=[]
     retained_hint=None
     feedback_speed=None
+    look_around=[]
     initial=clearance_report(GEOMETRY,state,score)["clearance_lower_bound_m"]
     if initial<contact:
         status="unsafe_initial_state"
@@ -355,7 +444,33 @@ def episode(case,method,network,args,folder,deadline):
                     except (RuntimeError,OSError):
                         break
                     past_frames.append((past,past_yaw,past_frame))
+                    if known_free:
+                        measured.mark_body(GEOMETRY,past)
+                        measured.observe_free(past_frame[1],past_frame[2],past.xy,past_yaw)
                     preroll_record.append(dict(state=asdict(past),camera_yaw=past_yaw,frame_index=9000+k))
+            if known_free or look_history:
+                # B5 start look-around (implementation choice): rotate in place to each offset and back, each
+                # rotation sweep truth-checked like the start alignment; frames feed the measured map only.
+                for j,off in enumerate(dual_config(method).lookaround_offsets_deg,1):
+                    n=int(np.ceil(abs(off)/5.))
+                    poses_=[AmbState(state.x,state.y,float(state.yaw+np.radians(off)*i/n),state.q) for i in range(n+1)]
+                    sweep_=min(transition_clearance_report(GEOMETRY,a,b,score)["clearance_lower_bound_m"]
+                               for a,b in zip(poses_,poses_[1:]))
+                    item=dict(offset_deg=off,rotation_sweep_clearance_m=sweep_,used=bool(sweep_>=contact))
+                    if item["used"]:
+                        look=poses_[-1];look_yaw=GEOMETRY.camera_pose(look)["heading_rad"]
+                        try:
+                            _,look_frame=render(8000+j,look,look_yaw)
+                        except (RuntimeError,OSError):
+                            item["used"]=False
+                        else:
+                            measured.update(look_frame[1],look_frame[2],look.xy,look_yaw)
+                            if known_free:
+                                for pose in poses_:
+                                    measured.mark_body(GEOMETRY,pose)
+                            if look_history:
+                                past_frames.append((look,look_yaw,look_frame))
+                    look_around.append(item)
             for index in range(args.max_steps):
                 if not is_transverse and datetime.now(deadline.tzinfo)>=deadline:
                     status="deadline";break
@@ -393,6 +508,9 @@ def episode(case,method,network,args,folder,deadline):
                 elif method in CONTIG_METHODS and method.endswith("_teacher_oracle"):
                     def field(twin_goal,state=state,yaw=yaw,frame=frame):
                         return teacher_field(state,yaw,frame,twin_goal)
+                elif method in CONTIG_METHODS and method.endswith("_goaldir"):
+                    def field(twin_goal,state=state,yaw=yaw,frame=frame):
+                        return goaldir_field(state,yaw,frame,twin_goal)
                 elif method in TWIN_METHODS:
                     def field(twin_goal,state=state,yaw=yaw,frame=frame):
                         return frozen_field(network,state,yaw,frame,np.asarray(twin_goal),args.device)
@@ -409,6 +527,9 @@ def episode(case,method,network,args,folder,deadline):
                     if method.endswith("_teacher_oracle"):
                         def history(twin_goal,used=used):
                             return [teacher_field(s,y,f,twin_goal) for s,y,f in used]
+                    elif method.endswith("_goaldir"):
+                        def history(twin_goal,used=used):
+                            return [goaldir_field(s,y,f,twin_goal) for s,y,f in used]
                     else:
                         def history(twin_goal,used=used):
                             return [frozen_field(network,s,y,f,np.asarray(twin_goal),args.device) for s,y,f in used]
@@ -444,6 +565,9 @@ def episode(case,method,network,args,folder,deadline):
                 row["executed_state"]=asdict(target)
                 feedback_speed=float(np.linalg.norm(target.xy-state.xy)/.2)
                 state=target;states.extend(intermediate or [target]);p.accept(proposal)
+                if known_free:
+                    for pose in intermediate or [target]:
+                        measured.mark_body(GEOMETRY,pose)
             if status=="step_limit" and np.linalg.norm(goal-state.xy)<=.10:
                 status="goal_reached"
     gate=plane_audit(states,case["coverage"])
@@ -452,7 +576,7 @@ def episode(case,method,network,args,folder,deadline):
         reached_goal=status=="goal_reached",success=status=="goal_reached" and gate["full_proxy_candidate_plane_pass"] is True,
         executed_periods=sum("executed_state" in row for row in records),final_state=asdict(state),goal_distance_m=float(np.linalg.norm(goal-state.xy)),
         records=records,gate=gate,
-        preroll=preroll_record,start_alignment=start_alignment,start_state=asdict(states[0]),
+        preroll=preroll_record,start_alignment=start_alignment,look_around=look_around if (known_free or look_history) else None,start_state=asdict(states[0]),
         contact_clearance_m=contact)
 
 
@@ -543,7 +667,7 @@ def main():
     identity=dict(checkpoint_sha256=hashlib.sha256(args.checkpoint.read_bytes()).hexdigest(),
         cases_sha256=hashlib.sha256(args.cases.read_bytes()).hexdigest(),methods=args.methods,split=args.split,
         map_frames=args.map_frames,deadline=args.deadline,max_steps=args.max_steps,widths=WIDE_WIDTHS,
-        safety="Measured depth hits may choose a candidate. One separate 2cm truth veto; no oracle fallback.",
+        safety="Measured depth hits may choose a candidate. One separate truth veto at the per-method contact limit (contig_eval; 2 cm for legacy methods, 0 under the 0-contact authorization); no oracle fallback.",
         model_scope="Current RGB-D only. Cone queries cover full forward 90 degrees including unknown or occluded locations.",
         control="Goal-only uniform straight direction, using the same measured-map selection and truth veto.")
     if any(method.startswith("transverse") for method in args.methods):

@@ -72,6 +72,15 @@ class ChordFlowConfig(ContiguousConfig):
     # onto a point that no frame has seen free (no flow support) and that no earlier tip position covered.
     seen_tips: bool = False
     seen_tip_tolerance_m: float = .03
+    # Named variant B20 (overnight-20261205, implementation choice): span recovery. Station tracking only ever
+    # contracted Arm2/4; after a narrow gap the AMB kept the 0.60 m span and therefore the ~0.97 m Arm1/3 axis
+    # (coupling), which then hit wall ends when the route turns. When a chord one rate-limited step wider
+    # (capped at span_recovery_max_m), centred on every reference pair within span_recovery_look_m ahead of the
+    # stride, has flow support at both ends and along its length (the corridor-search evidence), also offer that
+    # widening. Measured check and truth veto are unchanged.
+    span_recovery: bool = False
+    span_recovery_max_m: float = .80
+    span_recovery_look_m: float = .60
 
 
 class ChordFlowPlanner(ContiguousSectionPlanner):
@@ -105,7 +114,18 @@ class ChordFlowPlanner(ContiguousSectionPlanner):
     # ----- step 3: contiguous section search -----
     def qualifying_sections(self, state, goal, field):
         if self.config.corridor_search:
-            yield from self._corridor_sections(state, goal)
+            found = list(self._corridor_sections(state, goal))
+            # B17 (implementation choice): if no corridor row fits the current Arm2/4 span, search again at the
+            # mechanism minimum span; tracking then contracts toward the narrower seed pair.
+            if not found and getattr(self.config, "corridor_min_width_retry", False):
+                self._corridor_width_override = self.config.min_outer_span_m
+                try:
+                    found = list(self._corridor_sections(state, goal))
+                finally:
+                    self._corridor_width_override = None
+                for _, record in found:
+                    record["corridor_width_retry"] = True
+            yield from found
             return
         cfg, g = self.config, self.geometry
         tips = g.pair_from_state(state, 1)
@@ -212,6 +232,8 @@ class ChordFlowPlanner(ContiguousSectionPlanner):
         cfg, g = self.config, self.geometry
         tips = g.pair_from_state(state, 1)
         width = float(_span(tips))
+        if getattr(self, "_corridor_width_override", None) is not None:
+            width = min(width, float(self._corridor_width_override))
         axis = np.asarray(goal, float) - state.xy
         length = float(np.linalg.norm(axis))
         axis /= length
@@ -424,6 +446,7 @@ class ChordFlowPlanner(ContiguousSectionPlanner):
             trace["corridor_reference"] = dict(chain_sections=int(len(chain)), curve_pairs=int(len(ref) - len(chain)))
         mids = ref.mean(axis=1) if len(ref) else np.zeros((0, 2))
         arc = np.r_[0., np.cumsum(np.linalg.norm(np.diff(mids, axis=0), axis=1))] if len(ref) else np.zeros(0)
+        self._ref_mids = mids
         if self._curve_chord is not None and cfg.curve_chord_check:
             full = path.mean(axis=1)
             kept_mids = path[:curve_kept].mean(axis=1)
@@ -472,9 +495,15 @@ class ChordFlowPlanner(ContiguousSectionPlanner):
             cap = max(w_target, width - step)
             options = sorted({round(w, 6) for w in [cap] + [width - f * step for f in (.25, .5, .75, 1.)]
                               if w <= cap + 1e-9 and w >= cfg.min_outer_span_m - 1e-9}, reverse=True)
+            if getattr(cfg, "span_recovery", False) and width < cfg.span_recovery_max_m - 1e-3:
+                look = (stations > 0.) & (stations <= dist + cfg.span_recovery_look_m)
+                up = min(width + step, cfg.span_recovery_max_m)
+                if look.any() and self._wide_supported(ref[look], up):
+                    options = sorted(set(options) | {round(up, 6), round(.5 * (width + up), 6)}, reverse=True)
             nominal = min(max(requested, cfg.restart_stride_m), cfg.search.speed_m_s * cfg.period_s)
             for w_end, fraction in [(w, f) for w in options for f in (1., .5, 0.)]:
-                decision = "hold_station" if w_end >= width - 1e-9 else "contract_station"
+                decision = ("widen_station" if w_end > width + 1e-9 else
+                            "hold_station" if w_end >= width - 1e-9 else "contract_station")
                 dang = float(np.clip(dang_full * fraction, -cfg.search.yaw_rate_rad_s * cfg.period_s * .95,
                                      cfg.search.yaw_rate_rad_s * cfg.period_s * .95))
                 c = self._candidate(actual, width, w_end, direction, dist, dang, direction, decision, dict(
@@ -493,6 +522,17 @@ class ChordFlowPlanner(ContiguousSectionPlanner):
                 candidates.append(c)
         candidates.sort(key=lambda c: (-round(c["w_end"], 4), -c["progress"]))
         return self._propose(trace, candidates, observed, rejected, goal_axis)
+
+    def _wide_supported(self, pairs, width):
+        """B20: both ends of a width-wide chord centred on each reference pair, along that pair's direction,
+        and every chord_step_m point between them, have flow support (same evidence as the corridor search)."""
+        pairs = np.asarray(pairs, float)
+        u = pairs[:, 1] - pairs[:, 0]
+        u /= np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-9)
+        mid = pairs.mean(axis=1)
+        t = np.linspace(-.5, .5, max(2, int(np.ceil(width / self.config.chord_step_m)) + 1))
+        pts = mid[:, None, :] + (t[None, :, None] * width) * u[:, None, :]
+        return bool(np.all(self._has_flow(pts.reshape(-1, 2))))
 
     def _blocked(self, states, observed):
         if super()._blocked(states, observed):
