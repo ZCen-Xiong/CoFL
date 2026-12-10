@@ -36,7 +36,7 @@ def read_json(path):
 def audit_observation(row, state, pose, issues):
     folder = Path(row["observation_directory"])
     yaw = GEOMETRY.camera_pose(state)["heading_rad"]
-    expected_pos = [-(state.y + pose["origin_y"]), pose["floor_y"] + .2,
+    expected_pos = [-(state.y + pose["origin_y"]), pose["floor_y"] + pose.get("camera_height_m", .2),
                     -(state.x + pose["origin_x"])]
     expected_rot = np.array([0, np.sin(yaw / 2), 0, np.cos(yaw / 2)])
     request = read_json(folder / "requested-poses.json")[0]
@@ -101,7 +101,8 @@ def query_support(pairs, state, yaw, radius, observation):
         _, depth, _ = observation
         height, width = depth.shape
         project_u = width / 2 - width / 2 * left / np.maximum(forward, .05)
-        project_v = height / 2 + width / 2 * .20 / np.maximum(forward, .05)
+        from cofl.planning.wide_streamline_guidance import SENSING
+        project_v = height / 2 + width / 2 * (SENSING["camera_height_m"] - SENSING["support_plane_m"]) / np.maximum(forward, .05)
         u = np.clip(np.rint(project_u).astype(int), 0, width - 1)
         v = np.clip(np.rint(project_v).astype(int), 0, height - 1)
         stable &= (abs(project_u - np.floor(project_u) - .5) > 1e-4)
@@ -273,7 +274,13 @@ def audit_transition(start, end, dt, minimum_span, maximum_span, point_clearance
 
 def audit_episode(case, episode, protocol=None):
     world = matched_world(case)
-    pose = read_json(Path(case["scene_manifest"]))["raster"]
+    meta = read_json(Path(case["scene_manifest"]))
+    # Camera height and body band of the scene (defaults: historical 0.20 m camera, 15-25 cm band).
+    from cofl.planning.wide_streamline_guidance import set_sensing_geometry, support_plane_for
+    camera_height = float(meta["config"].get("camera_height", .2))
+    band = (meta.get("teacher_free_source") or {}).get("band_relative_floor_m", [.15, .25])
+    set_sensing_geometry(camera_height, *band, support_plane_m=support_plane_for(episode["method"], camera_height, band))
+    pose = dict(meta["raster"], camera_height_m=camera_height)
     goal = np.asarray(case["goal"])
     # Start pose: the case's initial state, or the declared Arm1-to-goal alignment of it (contiguous study).
     actual = AmbState(**case["initial_amb"]["state"])

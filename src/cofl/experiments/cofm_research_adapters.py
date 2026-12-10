@@ -15,8 +15,10 @@ def matched_world(case):
     folder=Path(case['mesh_band_directory'])
     mesh=MeshBandRaster.load(folder)
     band=mesh.diagnostics.get('band_relative_floor_m')
-    if band is None or not np.allclose(band,[.15,.25],atol=1e-10,rtol=0):
-        raise ValueError('Adapter requires the registered .15-.25m mesh band')
+    # The registered band is .15-.25 m; a case may declare another body band (height_setup.body_band_m).
+    expected=(case.get('height_setup') or {}).get('body_band_m',[.15,.25])
+    if band is None or not np.allclose(band,expected,atol=1e-10,rtol=0):
+        raise ValueError(f'Adapter requires the declared {expected[0]:.2f}-{expected[1]:.2f}m mesh band')
     if not np.allclose(np.diff(mesh.x),.025,atol=1e-10,rtol=0) or not np.allclose(np.diff(mesh.y),.025,atol=1e-10,rtol=0):
         raise ValueError('Adapter requires the unchanged25mm reference lattice')
     return mesh.to_world(case['start'],case['goal'])

@@ -18,6 +18,31 @@ SEARCH_CONFIG=replace(ForwardEndpointConfig(),preview_s=.40,
                       max_cross_seed_m=.34,max_velocity_jump_m_s=.23)
 
 
+# Sensing geometry shared by measured-map, known-free and query-support code. Defaults are the historical
+# 0.20 m camera with the 15-25 cm body band; an evaluator may set them per scene (camera_height, band).
+# support_plane_m: height of the plane query points are projected onto for depth support (0 = floor projection, the
+# historical rule; `_planesup` = motion-plane diagnostic; `_vplane` = user-confirmed 2026-12-06 virtual plane 0.25 m
+# below the camera, i.e. the floor for the 0.25 m training camera and 0.60 m for a 0.85 m camera).
+SENSING = dict(camera_height_m=.20, band_min_m=.15, band_max_m=.25, support_plane_m=0.)
+VIRTUAL_PLANE_BELOW_CAMERA_M = .25
+
+
+def support_plane_for(method, camera_height_m, band):
+    """Query-support plane height for a named method (see SENSING)."""
+    if method.endswith("_planesup"):
+        return sum(band) / 2
+    if method.endswith("_vplane"):
+        return max(0., float(camera_height_m) - VIRTUAL_PLANE_BELOW_CAMERA_M)
+    return 0.
+
+
+def set_sensing_geometry(camera_height_m=.20, band_min_m=.15, band_max_m=.25, support_plane_m=0.):
+    if not band_min_m < band_max_m:
+        raise ValueError("Ordered band required")
+    SENSING.update(camera_height_m=float(camera_height_m), band_min_m=float(band_min_m), band_max_m=float(band_max_m),
+                   support_plane_m=float(support_plane_m))
+
+
 class ObservedSurfaces:
     """Recent depth hits in the 15–25 cm band. Unseen space remains unknown."""
     def __init__(self,max_frames=18):
@@ -28,8 +53,8 @@ class ObservedSurfaces:
         h,w=depth.shape
         vv,uu=np.nonzero(valid & np.isfinite(depth)&(depth>.05)&(depth<4.))
         d=depth[vv,uu]
-        z=.20-(vv+.5-h/2)*d/(w/2)
-        good=(z>=.15)&(z<=.25)
+        z=SENSING['camera_height_m']-(vv+.5-h/2)*d/(w/2)
+        good=(z>=SENSING['band_min_m'])&(z<=SENSING['band_max_m'])
         projected=np.column_stack((d[good],-(uu[good]+.5-w/2)*d[good]/(w/2)))
         points=projected@rotation(heading).T+xy
         bins=np.unique(np.rint(points/cell),axis=0)

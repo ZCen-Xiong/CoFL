@@ -46,8 +46,9 @@ class KnownFreeSurfaces(ObservedSurfaces):
         h, w = depth.shape
         ok = valid & np.isfinite(depth) & (depth > .05)
         rows = np.arange(h)[:, None]
-        z = .20 - (rows + .5 - h / 2) * np.where(ok, depth, 0.) / (w / 2)
-        band = ok & (depth < 4.) & (z >= .15) & (z <= .25)
+        from cofl.planning.wide_streamline_guidance import SENSING
+        z = SENSING['camera_height_m'] - (rows + .5 - h / 2) * np.where(ok, depth, 0.) / (w / 2)
+        band = ok & (depth < 4.) & (z >= SENSING['band_min_m']) & (z <= SENSING['band_max_m'])
         hit = np.where(band, depth, np.inf).min(axis=0)
         # No band hit in a column: the horizon row (exactly the 20 cm plane) bounds the free range.
         horizon = depth[h // 2 - 1:h // 2 + 1]

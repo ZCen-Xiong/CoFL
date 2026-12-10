@@ -144,16 +144,47 @@ def deterministic_training_pooling(model):
         else:deterministic_training_pooling(child)
 
 
-def packed_window_loss(model,data,samples,device,temporal_weight=2.,freeze_bn=True):
+@dataclass(frozen=True)
+class FieldLoss:
+    """Field-supervision weights. Defaults reproduce the historical loss exactly:
+    10 * MSE + 0.1 * (1 - cos) [+ temporal_weight * (10 * temporal MSE + 0.25 * temporal angle)].
+
+    magnitude: weight of the CoFL-S magnitude term mean((|p| - |t|)^2).
+    turn_weight: per-query weight 1 + turn_weight * (1 - cos(target, straight-to-goal)) on the field terms
+    (flowturn-20261207); queries whose label turns away from the goal direction count more.
+    """
+    mse: float = 10.
+    direction: float = .1
+    magnitude: float = 0.
+    turn_weight: float = 0.
+
+
+def query_turn(query,target,goal_ego):
+    """1 - cos(label, straight-to-goal) per query; query = (bearing / (pi/4), range / 5 m) in the ego frame."""
+    bearing=query[...,0]*np.pi/4;distance=query[...,1]*5.
+    xy=torch.stack((distance*torch.cos(bearing),distance*torch.sin(bearing)),-1)
+    direction=goal_ego[:,None,:]-xy
+    return (1-F.cosine_similarity(target,direction,dim=-1)).clamp_min(0.)
+
+
+def packed_window_loss(model,data,samples,device,temporal_weight=2.,freeze_bn=True,field_loss=FieldLoss()):
     """One equal-frame-budget forward for several windows, independent images."""
     if freeze_bn:freeze_batch_norm_statistics(model)
     frames=[i for s in samples for i in s['frame_ids']]
     query=torch.as_tensor(np.concatenate([s['query'] for s in samples]),device=device)
     target=torch.as_tensor(np.concatenate([s['target'] for s in samples]),device=device)
-    prediction=model(query,**data.inputs(frames))
-    supervised=F.mse_loss(prediction,target)
+    inputs=data.inputs(frames)
+    prediction=model(query,**inputs)
     good=torch.linalg.vector_norm(target,dim=-1)>1e-4
-    direction=(1-F.cosine_similarity(prediction,target,dim=-1))[good].mean() if good.any() else prediction.sum()*0
+    if field_loss.turn_weight:
+        weight=1+field_loss.turn_weight*torch.where(good,query_turn(query,target,inputs['goal_ego']),0.)
+    else:
+        weight=torch.ones(target.shape[:-1],device=target.device)
+    weight=weight.detach()
+    supervised=(weight*((prediction-target)**2).mean(-1)).sum()/weight.sum()
+    magnitude=(weight*(torch.linalg.vector_norm(prediction,dim=-1)-torch.linalg.vector_norm(target,dim=-1))**2).sum()/weight.sum()
+    direction=((weight*(1-F.cosine_similarity(prediction,target,dim=-1)))[good].sum()/weight[good].sum()
+               if good.any() else prediction.sum()*0)
     vector_sum=prediction.sum()*0;angular_sum=prediction.sum()*0;vector_count=angular_count=0
     offset=0;coverage=[]
     for sample in samples:
@@ -164,14 +195,15 @@ def packed_window_loss(model,data,samples,device,temporal_weight=2.,freeze_bn=Tr
         angular_sum=angular_sum+angle*stats['angular_tracks'];angular_count+=stats['angular_tracks']
         coverage.append(dict(**sample['coverage'],**stats));offset+=length
     temporal=vector_sum/max(vector_count,1);temporal_angle=angular_sum/max(angular_count,1)
-    loss=10*supervised+.1*direction+temporal_weight*(10*temporal+.25*temporal_angle)
-    return loss,dict(supervised=supervised,direction=direction,temporal=temporal,
+    loss=(field_loss.mse*supervised+field_loss.direction*direction+field_loss.magnitude*magnitude
+          +temporal_weight*(10*temporal+.25*temporal_angle))
+    return loss,dict(supervised=supervised,direction=direction,magnitude=magnitude,temporal=temporal,
         temporal_angular=temporal_angle,valid_tracks=vector_count,angular_tracks=angular_count,
         frame_encodes=len(frames),coverage=coverage,
         temporal_measured=vector_count>0,angular_measured=angular_count>0)
 
 
-def backward_window_batch(model,data,samples,device,temporal_weight=2.):
+def backward_window_batch(model,data,samples,device,temporal_weight=2.,field_loss=FieldLoss()):
     """Exact global normalization, with only one window's activations in memory.
 
     Both arms use the same effective frame budget and one optimizer update.
@@ -191,20 +223,22 @@ def backward_window_batch(model,data,samples,device,temporal_weight=2.):
                     tracks=tracks,angular_tracks=angular_tracks)
         sizes.append(counts)
         for key,value in counts.items():totals[key]+=value
-    values=dict(loss=0.,supervised=0.,direction=0.,temporal=0.,temporal_angular=0.)
+    values=dict(loss=0.,supervised=0.,direction=0.,magnitude=0.,temporal=0.,temporal_angular=0.)
     coverage=[]
     for sample,counts in zip(samples,sizes):
-        _,item=packed_window_loss(model,data,[sample],device,temporal_weight)
+        _,item=packed_window_loss(model,data,[sample],device,temporal_weight,field_loss=field_loss)
         if item['valid_tracks']!=counts['tracks'] or item['angular_tracks']!=counts['angular_tracks']:
             raise ValueError('CPU/GPU observation-mask disagreement')
         supervised=item['supervised']*counts['components']/max(totals['components'],1)
         direction=item['direction']*counts['directions']/max(totals['directions'],1)
+        magnitude=item['magnitude']*counts['components']/max(totals['components'],1)
         temporal=item['temporal']*counts['tracks']/max(totals['tracks'],1)
         angular=item['temporal_angular']*counts['angular_tracks']/max(totals['angular_tracks'],1)
-        loss=10*supervised+.1*direction+temporal_weight*(10*temporal+.25*angular)
+        loss=(field_loss.mse*supervised+field_loss.direction*direction+field_loss.magnitude*magnitude
+              +temporal_weight*(10*temporal+.25*angular))
         if not torch.isfinite(loss):raise RuntimeError('Nonfinite window loss')
         loss.backward()
-        for key,value in dict(loss=loss,supervised=supervised,direction=direction,temporal=temporal,temporal_angular=angular).items():
+        for key,value in dict(loss=loss,supervised=supervised,direction=direction,magnitude=magnitude,temporal=temporal,temporal_angular=angular).items():
             values[key]+=float(value.detach())
         coverage.extend(item['coverage'])
     # Zero is a masked contribution to optimization, not a measured zero error.

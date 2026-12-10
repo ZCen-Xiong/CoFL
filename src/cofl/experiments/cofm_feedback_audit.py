@@ -36,7 +36,7 @@ def observation_audit(row,case,episode,results_root,goal_tolerance):
     except (OSError,ValueError,KeyError,IndexError,TypeError) as error:issues.append('Observation verification failed: '+repr(error))
     return dict(folder=str(folder),checked=True,terminal_goal_without_RGBD=False,issues=issues,unmeasured=False)
 
-def plane_audit(states,coverage):
+def plane_audit(states,coverage,G=G):
     if not coverage:return dict(measured=False,full_proxy_candidate_plane_pass=None,reason='No declared candidate plane')
     plane=np.asarray(coverage['gap_center'],float);axis=np.asarray(coverage['gap_axis'],float)
     if plane.shape!=(2,) or not np.isfinite(plane).all() or axis.shape!=(2,) or not np.isfinite(axis).all() or np.linalg.norm(axis)<=0:raise ValueError('Invalid candidate plane')

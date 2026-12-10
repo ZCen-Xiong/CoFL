@@ -16,7 +16,7 @@ import torch
 from cofl.models.cofm import CofMPolicy
 from cofl.training.cofm_temporal import SequenceData
 from cofl.training.cofm_tracking import CofMTracker
-from cofl.training.cofm_window import WindowIndex, sample_window, freeze_batch_norm_statistics, backward_window_batch, deterministic_training_pooling
+from cofl.training.cofm_window import FieldLoss, WindowIndex, sample_window, freeze_batch_norm_statistics, backward_window_batch, deterministic_training_pooling
 from cofl.experiments.cofm_long_train import atomic_json, atomic_torch, save_policy
 from cofl.experiments.cofm_storage import require_headroom
 
@@ -49,6 +49,7 @@ def run(a):
         dataset_manifest_sha256=sha(a.dataset/'dataset.json'),initial=str(a.initial.absolute()),initial_sha256=sha(a.initial),
         window_length=a.window_length,stride=1,frame_batch=a.frame_batch,queries=a.queries,seed=a.seed,
         lr=a.lr,weight_decay=1e-4,temporal_weight=a.temporal_weight,gradient_clip=1.,
+        field_loss=dict(mse=a.loss_mse,direction=a.loss_direction,magnitude=a.loss_magnitude,turn_weight=a.loss_turn_weight),
         batch_norm='fixed running statistics, trainable affine; identical in control and treatment',
         optimizer='new AdamW initially; exact state restored on resume',code=source_identity(),
         deterministic_algorithms=True,cublas_workspace_config=':4096:8',
@@ -131,7 +132,7 @@ def run(a):
             peak_allocated_bytes=torch.cuda.max_memory_allocated() if a.device.startswith('cuda') else None,
             peak_reserved_bytes=torch.cuda.max_memory_reserved() if a.device.startswith('cuda') else None,
             last_batch=last,wandb=json.loads((out/'wandb-run.json').read_text()),
-            resume_command=f'python -m cofl.experiments.cofm_window_train --dataset {a.dataset} --initial {a.initial} --output {a.output} --window-length {a.window_length} --frame-batch {a.frame_batch} --queries {a.queries} --seed {a.seed} --lr {a.lr} --temporal-weight {a.temporal_weight} --steps <larger-cumulative-target> --max-seconds <bounded-seconds> --deadline <ISO-with-timezone> --resume',
+            resume_command=f'python -m cofl.experiments.cofm_window_train --dataset {a.dataset} --initial {a.initial} --output {a.output} --window-length {a.window_length} --frame-batch {a.frame_batch} --queries {a.queries} --seed {a.seed} --lr {a.lr} --temporal-weight {a.temporal_weight} --loss-mse {a.loss_mse} --loss-direction {a.loss_direction} --loss-magnitude {a.loss_magnitude} --loss-turn-weight {a.loss_turn_weight} --steps <larger-cumulative-target> --max-seconds <bounded-seconds> --deadline <ISO-with-timezone> --resume',
             updated_at_utc=datetime.now(timezone.utc).isoformat())
         atomic_json(out/'status.json',status);print(json.dumps(status),flush=True)
     failed=False
@@ -150,7 +151,7 @@ def run(a):
                 window=windows[order[cursor]];cursor+=1
                 samples.append(sample_window(data,window,query_rng,a.queries))
             optimizer.zero_grad(set_to_none=True)
-            last=backward_window_batch(model,data,samples,a.device,a.temporal_weight)
+            last=backward_window_batch(model,data,samples,a.device,a.temporal_weight,field_loss=FieldLoss(a.loss_mse,a.loss_direction,a.loss_magnitude,a.loss_turn_weight))
             norm=torch.nn.utils.clip_grad_norm_(model.parameters(),1.,error_if_nonfinite=True)
             if (stop[0] or time.monotonic()-started>=a.max_seconds
                     or (deadline is not None and time.time()>=deadline.timestamp())):
@@ -186,6 +187,8 @@ def main():
     p.add_argument('--frame-batch',type=int,default=10);p.add_argument('--queries',type=int,default=512)
     p.add_argument('--seed',type=int,default=17);p.add_argument('--lr',type=float,default=3e-5)
     p.add_argument('--temporal-weight',type=float,default=2.);p.add_argument('--steps',type=int,required=True)
+    p.add_argument('--loss-mse',type=float,default=10.);p.add_argument('--loss-direction',type=float,default=.1)
+    p.add_argument('--loss-magnitude',type=float,default=0.);p.add_argument('--loss-turn-weight',type=float,default=0.)
     p.add_argument('--max-seconds',type=float,required=True);p.add_argument('--deadline')
     p.add_argument('--checkpoint-seconds',type=float,default=120);p.add_argument('--resume',action='store_true')
     p.add_argument('--resume-from',type=Path,help='Fork a complete rolling-window checkpoint into a fresh run')

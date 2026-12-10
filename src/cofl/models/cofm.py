@@ -65,6 +65,11 @@ class CofMPolicy(nn.Module):
     @classmethod
     def load(cls,path):
         data=torch.load(path,map_location='cpu',weights_only=True)
+        if data.get('format')=='cofm_point_rgbd_bev_v1':
+            # Same inputs/outputs; the query decoder adds a depth-lifted BEV branch (turnlearn-20261208).
+            from .cofm_bev import CofMBEVConfig, CofMBEVPolicy
+            model=CofMBEVPolicy(CofMBEVConfig(**data['config']));model.load_state_dict(data['state_dict'],strict=True)
+            return model
         if data.get('format')!='cofm_point_rgbd_v2':
             raise ValueError('Expected point-only RGB-D v2 checkpoint; old q checkpoints require retraining')
         model=cls(CofMConfig(**data['config']));model.load_state_dict(data['state_dict'],strict=True)

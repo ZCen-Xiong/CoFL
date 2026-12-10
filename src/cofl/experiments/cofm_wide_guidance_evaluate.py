@@ -204,11 +204,21 @@ CONTIG_METHODS = {
     "cflow_dp_m15_b21_look15": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.15)),
     "cflow_dp_m15_b21_look30": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.30)),
     "cflow_dp_m20_b21_look20": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.02, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.20)),
+    "cflow_dp_m20_b21_look20_planesup": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.02, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.20)),  # D2 diagnostic: lock4 + motion-plane query support
+    "cflow_dp_m20_b21_look20_vplane": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.02, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.20)),  # lock4 + virtual query-support plane 0.25 m below the camera (user rule 2026-12-06)
     "cflow_dp_m15_b21_look20_ss80": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.80, known_free=True, persistent_map=True, pursuit_lookahead_m=.20)),
     "cflow_dp_m20_b21_look20_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.02, repair_terminal=True, start_search_offset_m=.60, pursuit_lookahead_m=.20)),
     "cflow_dp_m20_b22_look30": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.02, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.30)),
     "cflow_dp_m20_b22_look25": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.02, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.25)),
     "cflow_dp_m25_b22_look20": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.025, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.20)),
+    # 12-05 simplification (user request: fewer hand-written rules). S = lock4 without clearance repair (B4/B11),
+    # start look-around (B5 part) and reference stride floor (B9a); keeps known-free + persistent map, 2 cm margin,
+    # look20, start search 0.60 m. The other two are lock4 leave-one-out diagnostics on train+val.
+    "cflow_s1_core": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, measured_clearance_m=.02, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.20, lookaround_offsets_deg=())),
+    "cflow_l4_norepair": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, min_moving_stride_m=.02, measured_clearance_m=.02, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.20)),
+    "cflow_l4_nolook": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.02, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.20, lookaround_offsets_deg=())),
+    "cflow_l4_nofloor": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, measured_clearance_m=.02, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.20)),
+    "cflow_l4_ss30": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.02, repair_terminal=True, start_search_offset_m=.30, known_free=True, persistent_map=True, pursuit_lookahead_m=.20)),
     "cflow_dp_m20_b21_look20_goaldir": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.02, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, pursuit_lookahead_m=.20)),
     "cflow_dp_m15_b20": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, known_free=True, persistent_map=True, span_recovery=True)),
     "cflow_dp_m15_b20_teacher_oracle": ("chordflow", dict(corridor_search=True, arc_pairing=True, pursuit_mode="lookahead", twin_offset_from_span=True, clearance_repair=True, min_moving_stride_m=.02, measured_clearance_m=.015, repair_terminal=True, start_search_offset_m=.60, span_recovery=True)),
@@ -277,7 +287,7 @@ def renderer(meta,folder,habitat_python):
         proc=subprocess.Popen(argv,stdin=subprocess.PIPE,stdout=log,stderr=subprocess.STDOUT,text=True)
         def produce(index,state,heading):
             m=meta["raster"]
-            pose=dict(position_habitat=[-(state.y+m["origin_y"]),m["floor_y"]+.2,-(state.x+m["origin_x"])],
+            pose=dict(position_habitat=[-(state.y+m["origin_y"]),m["floor_y"]+float(meta["config"].get("camera_height",.2)),-(state.x+m["origin_x"])],
                       rotation_xyzw_habitat=[0,float(np.sin(heading/2)),0,float(np.cos(heading/2))])
             sub=f"frame-{index:04d}"; dst=folder/sub
             proc.stdin.write(json.dumps(dict(frame=sub,pose=pose))+"\n");proc.stdin.flush()
@@ -312,6 +322,12 @@ def episode(case,method,network,args,folder,deadline):
     world=matched_world(case)
     goal=np.asarray(case["goal"])
     meta=load(case["scene_manifest"])
+    # Camera height and body band come from the scene (defaults: historical 0.20 m camera, 15-25 cm band).
+    from cofl.planning.wide_streamline_guidance import set_sensing_geometry,support_plane_for
+    band=(meta.get("teacher_free_source") or {}).get("band_relative_floor_m",[.15,.25])
+    # Query-support plane by method name: floor (default), `_planesup` diagnostic, `_vplane` virtual plane (camera-0.25 m).
+    camera=float(meta["config"].get("camera_height",.2))
+    set_sensing_geometry(camera,*band,support_plane_m=support_plane_for(method,camera,band))
     is_transverse=method.startswith(("transverse","dual","station","twin")) or method in CONTIG_METHODS
     teacher_diagnostic=method.endswith("_teacher") or method in FULL_DOMAIN
     canonical=field_sampler(PointTeacher(world).solve()) if teacher_diagnostic else None

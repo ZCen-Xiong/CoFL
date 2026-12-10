@@ -123,9 +123,16 @@ WANDB_MODE=online python -m cofl.experiments.cofm_window_train \
 
 中断后对同一输出目录加 `--resume`；从别处断点接续用 `--resume-from <resume.pt>`。选模评估见同目录 [run-evaluation.sh](../artifacts/cof-m/endpoint-100-20261201/run-evaluation.sh)（`cofm_near_query_evaluate`，验证屋）。
 
+帧级拐弯训练（2026-12-08，[turnlearn 报告](../artifacts/cof-m/turnlearn-20261208/report.md)）：`cofm_turn_train` 每步 16 帧 × 512 查询，最多一半取拐弯标签，参数分三组各自学习率，可选 `--ema-decay`、`--lr-schedule cosine`、`--mirror`；`--model bev` 使用 `CofMBEVPolicy`（`src/cofl/models/cofm_bev.py`，checkpoint 格式 `cofm_point_rgbd_bev_v1`，`CofMPolicy.load` 自动分派，现有评估器不用改）。BEV 分支按相机比支撑面高 0.25 m 构造几何；0.8 m 队列以 0.6 m 虚拟支撑面为基准，相对几何一致，但最终权重在 0.8 m 迁移上变差（原因未验证）。
+
+```bash
+INITIAL=<初始权重.pt> DEADLINE=<ISO-8601 含时区> bash artifacts/cof-m/turnlearn-20261208/run-train.sh <名字> bev \
+  --lr-new 1e-3 --lr-base 1e-4 --lr-backbone 1e-5 --lr-schedule cosine --ema-decay 0.999 --mirror 0.5
+```
+
 ## 7. AMB 几何代理与闭环评估
 
-**几何代理。** 两轴耦合 `e1=e3=0.30+q`、`e2=e4=0.30−q`，`q∈[−0.10, 0.10] m`；Arm2/4 外跨度 60–100 cm。碰撞覆盖中央体、4 臂、4 旋翼包络共 9 个实体及其扫掠（body 半径 9 cm、臂半径 2.5 cm、两轴旋翼半径 8.5/10 cm）。每 0.2 s 按实际状态重规划，COG ≤0.2 m/s、yaw ≤0.8 rad/s、q ≤0.125 m/s。相机固定在 body +45°（沿 Arm1）、高 20 cm。这是未经 CAD 标定的二维运动学代理，没有惯性和飞控，也不渲染机体自身遮挡。
+**几何代理。** 两轴耦合 `e1=e3=0.30+q`、`e2=e4=0.30−q`，`q∈[−0.10, 0.10] m`；Arm2/4 外跨度 60–100 cm。碰撞覆盖中央体、4 臂、4 旋翼包络共 9 个实体及其扫掠（body 半径 9 cm、臂半径 2.5 cm、两轴旋翼半径 8.5/10 cm）。每 0.2 s 按实际状态重规划，COG ≤0.2 m/s、yaw ≤0.8 rad/s、q ≤0.125 m/s。相机固定在 body +45°（沿 Arm1），默认高 20 cm；评估器、实测地图、known-free、`mask_query` 地面投影和审计都从场景 `scene.json` 的 `config.camera_height` 与 `teacher_free_source.band_relative_floor_m` 读取相机高度和机体高度带（未声明时为 0.20 m 与 15–25 cm，2026-12-06 起，见 [height-20261206](../artifacts/cof-m/height-20261206/report.md)）。查询支持平面按方法名由 `support_plane_for` 决定：默认投到地面；`_vplane`（用户 2026-12-06 确认）投到相机下方 0.25 m 的虚拟平面，相机 0.25 m 时与地面投影相同，相机 0.85 m 时在 0.60 m（见 [clutter-20261206](../artifacts/cof-m/clutter-20261206/report.md)）。这是未经 CAD 标定的二维运动学代理，没有惯性和飞控，也不渲染机体自身遮挡。
 
 **执行器。** 统一入口 `cofl.experiments.cofm_wide_guidance_evaluate`，`--methods` 选择规划方法（各研究新增的方法见其 README），`--shard K/N` 并行（同时启动多个分片时相隔几秒，避免 `protocol.json` 竞争），`--resume` 续跑。每拍按实际 COG、yaw、q 和新位姿的 RGB-D 重新规划，执行前用参考扫描面做一次真值否决，不用真值重选。
 
@@ -144,12 +151,39 @@ python -m cofl.experiments.cofm_transverse_report --root <运行目录> \
   --cases artifacts/cof-m/endpoint-100-20261201/frozen-cohort/cases.json --no-baseline
 ```
 
+**闭环用词（2026-12-05 统一）。** 一条路线的闭环是：起步，然后若干拍。每拍依次是 选点 → 参考 → 短段 → 检查 → 执行。下表右列是以前混用过的叫法，今后统一使用左列。
+
+| 用词 | 含义 | 曾用叫法 |
+|---|---|---|
+| 拍 | 0.2 s 的重规划与执行周期，每拍都用本拍 RGB-D 完整重做选点 | 周期、period |
+| 子步 | 拍内 0.04 s 的执行单元，一拍 5 个，每个都做扫掠审计 | substep |
+| 外跨度 W | Arm2/4 两旋翼外缘的间距，60–100 cm | 宽度、span |
+| 目标连线 | 本拍 COG 到用户数值目标的连线 | 目标轴、goal axis |
+| 垂线 | 与目标连线垂直的直线；从 COG 向前每 1 cm 一条 | 截面、站位、station |
+| 点对 | 同一垂线上相距 W 的两点，即左右端点的候选位置。**合格**：两点及其连线上的每一点都有支持 | 弦、chord、截面 |
+| 支持 | 查询点在本拍或历史帧中被 `mask_query` 判为可见（地面投影） | 有流、flow support |
+| 起点点对 | 第一条有合格点对的垂线上选中的点对 | 首截面、首行、seed |
+| 走廊 | 从起点点对向前，每条垂线都有合格点对、相邻点对中点横移 ≤ 2 cm 的连续链 | 连通走廊、corridor |
+| 孪生目标 | 目标处、垂直于目标连线的 ± W/2 两点，是左右端点各自的终点 | twin goals |
+| 流线积分 | 走廊没到目标时，从走廊末端附近起，左右端点分别在冻结网络场中等弧长积分，得到两条流线 | L/R 曲线、streamline |
+| 双端点参考 | 走廊或流线积分给出的左右端点路径（按弧长配对） | 参考、reference |
+| 跟踪点 | 双端点参考的中线上，前方"前视距离"处的点 | pursuit point、lookahead |
+| 短段 | 本拍要执行的动作（COG 位移、yaw、q），由跟踪点逆解得到；COG 位移长度称步长（= 当前速度 × 0.2 s） | 候选、stride |
+| 实测地图 | 只由相机 RGB-D 建的地图：15–25 cm 带内的障碍，加上 known-free（确认是空的）区域 | measured map |
+| 实测检查 | 短段的扫掠对实测地图的余量 ≥ 实测余量，且机体都落在 known-free 内。可部署 | measured check |
+| 安全否决 | 执行前用仿真真值检查短段，有接触就安全停车。只是仿真里的安全网，不可部署 | 真值否决、truth veto |
+| 穿口（success_cog） | COG 在声明门洞内穿过门洞平面，并到达目标 10 cm 内 | — |
+
+实验层面的叫法：`B4`、`B9a` 等是夜间任务中按尝试顺序给实现选择的编号；`lockN` 是在看 test 之前固定的配置快照，每个跑一次 100 条 final；方法名中的 `look20` 表示前视距离 0.20 m，`m20` 表示实测余量 2.0 cm。各规则的白话说明见 `artifacts/cof-m/simplify-20261205/README.md`。
+
 **选型规则。** 只在开发组和 train+validation 上选型，先写定选择规则，再锁定预注册（含源码哈希）后才跑 test；每个研究目录记录 test 评估次数。审计依赖各运行目录里缓存的 RGB-D 帧，删除帧会让审计报 `missing cached observation`。
 
 ## 8. 研究记录索引
 
 | 日期 | 研究目录 | 结论（整机穿口并到达，冻结 100 条） | 入口 |
 | --- | --- | --- | --- |
+| 12-08 | `turnlearn-20261208` | 网络内部加俯视几何分支（`CofMBEVPolicy`，同一帧深度确定性抬升到俯视网格，接口仍是单帧 RGB-D＋数值目标＋查询点）＋新训练器 `cofm_turn_train`：验证房屋拐弯塌缩 0.415 / 0.348（热启动 0.999 / 1.0），按写定判据学会拐弯；原结构同训练器不行。纯流场 dev：门洞安全到达 11/73 对热启动 5/73（+6/−0，均在训练房屋），clutter 12/40 对 10/40，0.8 m 迁移 12/40 对 19/40 变差；未用 test | [report](../artifacts/cof-m/turnlearn-20261208/report.md) |
+| 12-07 | `flowturn-20261207` | 纯流场跟随（无整机检查，`cofm_pureflow_evaluate`）：dev 上 teacher 门洞 1/73、clutter 8/40，不是整机上界（前旋翼与圆盘不受两点场约束）；7 个训练变体均未学会拐弯（验证塌缩 0.82–1.0），可学性 75–79%、容量足够；C4 预注册 test（第 16–19 次）0.2 m 25/75 对 23/75，0.8 m 39/75 对 31/75（集中于一屋）；换种子（C4s2）dev 闭环收益未复现，续训（C4L）离线更好、闭环更差，两端点流向分歧随拐弯增加 | [report](../artifacts/cof-m/flowturn-20261207/report.md) |
 | 12-04 | `chord-flow-20261204` | L/R 双场、开放回看、弦线连续流场、连通走廊＋1 cm 余量：25/100，test 5/27；双终端目标无增益；teacher 同规则 28/100 | [README](../artifacts/cof-m/chord-flow-20261204/README.md) |
 | 12-04 | `contiguous-section-20261204` | 0 接触授权；端点起点 `hist8_c0_align` 11/100，test 2/27；连续截面 4/100 | [README](../artifacts/cof-m/contiguous-section-20261204/README.md) |
 | 12-03 | `dual-endpoint-20261203` | 首截面双端点＋持宽：穿口 2/100、到达 0；瓶颈在感知覆盖 | [report](../artifacts/cof-m/dual-endpoint-20261203/report.json) |
@@ -173,6 +207,15 @@ python -m cofl.experiments.cofm_transverse_report --root <运行目录> \
 - 项目上限 100 GB（2026-11-30 起），按文件系统实际分配空间计，硬链接按 inode 去重，同时报告内容大小。检查：`python -m cofl.experiments.cofm_storage`。新协调器启动前须调用共享守卫 `require_headroom`。
 - 项目专属存储：`artifacts/cof-m/`（资产、数据、模型、断点、结果、视频、维护记录）、`.habitat/`、`.venv/`、`reproduce/`。`~/.cache/uv`、`~/.nv/ComputeCache` 等是跨项目共享目录，计入但不能整批删除。
 - 数据与权重不提交 Git、不上传。新实验用新目录，不覆盖保留的模型和对照。清理前核对源码引用、运行进程、数据清单和复现依赖；保留有效 20 屋数据、基线、完整断点和对照证据。
+- 权重登记（2026-12-08 起）：需要以后找回或复现的权重，每份在 `artifacts/cof-m/weights/<名称>/` 建目录，放以下内容：
+  - 权重硬链接、`SHA256SUMS`；
+  - 祖先权重 `lineage/`；
+  - 源码快照 `source/`（基准提交 + 未提交改动的补丁和归档）；
+  - `README.md`（来源、各场景性能、弱点、复现命令）；
+  - `metrics.json`；
+  - 配图 `figures/`。
+  - 总表和标准见 [`weights/INDEX.md`](../artifacts/cof-m/weights/INDEX.md)。
+  - 清理研究目录时，登记目录里的硬链接不受影响。
 - 各研究目录中逐字节相同的缓存 RGB-D 帧已改为硬链接（2026-12-04），缓存帧只读，不得原地改写。
 - 临时检查脚本放在 Git 忽略的 `.cofm-scratch/`，用 `test_` 或 `cofm_` 前缀，用完删除。
 - 维护记录都在 `artifacts/cof-m/maintenance/`：`cleanup.json`、`cleanup-20261201/`、`script-cleanup-20261201/`（11-30 前退役源码归档）、`cleanup-20261204.json`（帧去重）、`test-cleanup-20261204/`、`repo-cleanup-20261204.json`（未提交研究代码清理、误删目录的恢复记录）。

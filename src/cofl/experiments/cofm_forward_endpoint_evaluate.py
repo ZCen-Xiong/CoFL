@@ -36,7 +36,8 @@ def mask_query(points, state, heading, observation=None):
     fx=width/2
     z=np.maximum(forward,.05)
     u=np.rint(width/2-fx*left/z).astype(int)
-    v=np.rint(height/2+fx*.20/z).astype(int)
+    from cofl.planning.wide_streamline_guidance import SENSING
+    v=np.rint(height/2+fx*(SENSING['camera_height_m']-SENSING['support_plane_m'])/z).astype(int)  # floor projection (support_plane_m=0) at the actual camera height
     good&=(u>=0)&(u<width)&(v>=0)&(v<height)
     u=np.clip(u,0,width-1);v=np.clip(v,0,height-1)
     return good & valid[v,u] & (forward<=depth[v,u])
