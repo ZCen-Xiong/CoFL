@@ -36,6 +36,42 @@ track_point="corner":
      per turn, then tracking resumes ("incomplete") and no new turn starts until the COG has moved spin_cooldown
      (0.10 m); a period without a qualifying chord continues a turn already started.
 
+User rules of 2026-12-11 (docs/tasks/cofm-layered-20261211.md), each switched on separately:
+  L  layered planning (layered=True). Level 0 = the basic forward search (R1, centred chord m = 0) followed by pure
+     tracking (R4). Level 1 = the added search criteria: the R2 parallel shift and the P criteria. When level 1 is
+     needed the body does not move for it (no in-place turn, no lateral push, no backing up): the planner re-selects
+     the chord in planning only and the body then pure-tracks (R4) the final chord in the same period. P re-selection
+     turns the chord about its offending end (left end clockwise, right end counter-clockwise, 1 deg steps, at most
+     spin_max) until beta_pivot > release_inward and gamma < pair_max with the chord still qualifying (R2).
+     Implementation choices (recorded): candidate chord ends may not lie behind their tracking points along Arm1
+     (no_back); reselect_ahead_m continues the re-selection on centred chords further ahead along the scan axis
+     (the nearest chord ahead without a P trigger, else turned about its own offending end); if nothing completes,
+     reselect_incomplete="stop" stops safely (failure "reselect_incomplete": the body never moves on an unfinished
+     re-selection; the scene and the history do not change while it stands) and the named variant "track" tracks
+     the level-0 chord. Per period: level, rules, complete.
+  S  span keep (span_keep=True). If the level-0 chord lies closer than span_keep_m (default: the period arc) ahead,
+     tracking would leave the chord and follow the two streamlines, which converge in a doorway and shrink the span.
+     If every centred chord from that station up to span_keep_m qualifies (R2), the chord at span_keep_m is used
+     instead, so both tracking points move straight and the span is kept; otherwise the normal chord is tracked.
+     Named variant span_keep_mode="project": the R4 targets are computed as usual; if they are closer than the span,
+     they are spread symmetrically about their midpoint along their own direction back to the span, provided that
+     W-wide pair qualifies as a chord (R2); otherwise the shrink is executed. Flow steering (midpoint, direction) is
+     kept; growth of the span is never blocked.
+     span_keep_mode="width" (user rule S of 2026-12-11 evening, replaces the above): the R4 targets are computed as
+     usual; if they are closer than the span W and, in the current fields, a W-wide chord that qualifies (R2, any
+     lateral offset |m| <= offset_range) can still be found along the scan direction u, from the station of the moved
+     midpoint up to span_keep_m further (None = up to the goal distance), the pair does not converge: it is spread
+     symmetrically about its midpoint along its own direction back to W. Otherwise the shrink is executed.
+     span_keep_mode="fwfs" (定宽前搜, user rule of 2026-12-11 night, replaces "width"): the R4 targets are computed as
+     usual; if they are closer than W, both streamlines are integrated on from the targets (normalized Euler, equal
+     arc steps). The convergence zone is where their gap is below W; it ends at the first step where the gap is back
+     to W - fwfs_end_tol_m. If at every step from the targets to that end a W-wide chord centred on the streamline
+     midpoint, along the line joining the two streamline points, qualifies (R2), the pair does not converge (spread
+     back to W about its midpoint, as "width"); if a streamline stops first, the two cross, or the zone does not end before the goal
+     distance + 0.5 m of arc, or any chord fails, the shrink is executed. Priority: lower than turning; in a period
+     where P triggers, 定宽前搜 is skipped. Implementation choices: centred chords on the streamline midpoint (no
+     lateral offset), arc step = arc_step_m, end tolerance fwfs_end_tol_m.
+
 Each rule can be switched off (blend / chord_clear / rotate / execution) for the declared ablation G1-G4.
 """
 from dataclasses import asdict, dataclass
@@ -70,6 +106,17 @@ class ChordRulesConfig(PureFlowConfig):
     yaw_rate_rad_s: float = .8          # mirrors cofl.simulation.amb.advance
     # tracking point: "tip" = rotor outer edge on the Arm2/4 axis (12-09); "corner" = square vertex (12-10)
     track_point: str = "tip"
+    # 12-11 rules (module doc): L layered planning, S span keep
+    layered: bool = False
+    no_back: bool = True
+    reselect_ahead_m: float = 0.
+    reselect_incomplete: str = "stop"   # "stop": safe stop (the body moves only after a completed re-selection); "track"
+    span_keep: bool = False
+    span_keep_m: float | None = None    # None -> the period arc speed * period
+    span_keep_mode: str = "ahead"       # "ahead": straight to the chord span_keep_m ahead; "project": see project_span;
+                                        # "width": see width_keep (user rule of 2026-12-11 evening)
+                                        # "fwfs": 定宽前搜 fixed-width forward search, see fwfs_keep (user rule, 12-11 night)
+    fwfs_end_tol_m: float = .01         # fwfs: the convergence zone ends where the streamline gap is back to W - tol
 
 
 def _rot(v, ang):
@@ -333,8 +380,248 @@ class ChordRulesTracker(PureFlowTracker):
         path, _ = self.integrate(point, field, d - L)
         return path[-1], L
 
+    # ----- S: span keep -----
+    def centred(self, fr, s):
+        c = fr["origin"] + s * fr["scan_axis"]
+        half = fr["width"] / 2
+        return np.stack((c + fr["scan_side"][0] * half * fr["scan_normal"], c + fr["scan_side"][1] * half * fr["scan_normal"]))
+
+    def span_keep_chord(self, fr, seed, fields, supported):
+        """-> (chord points, record) or (None, record): centred chord at span_keep_m if every centred chord from the
+        selected station up to it qualifies."""
+        cfg = self.config
+        far = cfg.span_keep_m if cfg.span_keep_m is not None else cfg.speed_m_s * cfg.period_s
+        s0 = float(seed["station_m"])
+        if seed.get("shift", "none") != "none" or s0 >= far - 1e-9:
+            return None, None
+        st = np.arange(s0 + cfg.station_step_m, far + 1e-9, cfg.station_step_m)
+        if len(st) == 0 or abs(st[-1] - far) > 1e-9:
+            st = np.append(st, far)
+        cand = np.stack([self.centred(fr, s) for s in st])
+        ok = self.qualifies(cand, fields, supported)
+        rec = dict(from_station_m=s0, to_station_m=float(far), kept=bool(ok.all()))
+        if not ok.all():
+            rec["first_failing_station_m"] = float(st[int(np.argmin(ok))])
+            return None, rec
+        return cand[-1], rec
+
+    def project_span(self, fr, moved, fields, supported):
+        pts = fr["track"] + moved
+        dv = pts[1] - pts[0]
+        raw = float(np.linalg.norm(dv))
+        W = fr["width"]
+        if raw >= W - 1e-4 or raw < 1e-9:
+            return moved, None
+        mid = pts.mean(0)
+        kept = np.stack((mid - dv / raw * W / 2, mid + dv / raw * W / 2))
+        ok = bool(self.qualifies(kept[None], fields, supported)[0])
+        return (kept - fr["track"] if ok else moved), dict(mode="project", raw_span_m=raw, kept=ok)
+
+    def width_keep(self, fr, moved, fields, supported):
+        pts = fr["track"] + moved
+        dv = pts[1] - pts[0]
+        raw = float(np.linalg.norm(dv))
+        W = fr["width"]
+        if raw >= W - 1e-4 or raw < 1e-9:
+            return moved, None
+        cfg = self.config
+        u, n, side = fr["scan_axis"], fr["scan_normal"], fr["scan_side"]
+        s0 = max(0., float((pts.mean(0) - fr["origin"]) @ u))
+        s1 = fr["length"] if cfg.span_keep_m is None else min(fr["length"], s0 + cfg.span_keep_m)
+        k = int(round(cfg.offset_range_m / cfg.offset_step_m))
+        steps = np.arange(-k, k + 1) * cfg.offset_step_m
+        steps = steps[np.argsort(np.abs(steps), kind="stable")]
+        found = None
+        for s in np.arange(s0, s1 + 1e-9, cfg.station_step_m):
+            c = fr["origin"] + s * u + steps[:, None] * n
+            cand = np.stack((c + side[0] * W / 2 * n, c + side[1] * W / 2 * n), 1)
+            pre = supported(cand[:, 0]) & supported(cand[:, 1])
+            if not pre.any():
+                continue
+            idx = np.flatnonzero(pre)
+            ok = self.qualifies(cand[idx], fields, supported)
+            if ok.any():
+                found = (float(s), float(steps[idx[int(np.flatnonzero(ok)[0])]]))
+                break
+        rec = dict(mode="width", raw_span_m=raw, kept=found is not None, search_from_m=s0, search_to_m=float(s1))
+        if found is None:
+            return moved, rec
+        rec.update(found_station_m=found[0], found_offset_m=found[1])
+        mid = pts.mean(0)
+        kept = np.stack((mid - dv / raw * W / 2, mid + dv / raw * W / 2))
+        return kept - fr["track"], rec
+
+    def fwfs_keep(self, fr, moved, fields, supported):
+        pts = fr["track"] + moved
+        dv = pts[1] - pts[0]
+        raw = float(np.linalg.norm(dv))
+        W = fr["width"]
+        if raw >= W - 1e-4 or raw < 1e-9:
+            return moved, None
+        cfg = self.config
+        horizon = fr["length"] + .5
+        paths = [self.integrate(pts[i], fields[i], horizon)[0] for i in range(2)]
+        K = min(len(paths[0]), len(paths[1]))
+        A, B = paths[0][:K], paths[1][:K]
+        gap = np.linalg.norm(B - A, axis=1)
+        crossed = np.flatnonzero(((B - A) @ (dv / raw)) <= 0)        # the two streamlines swapped sides
+        back = np.flatnonzero(gap >= W - cfg.fwfs_end_tol_m)
+        if len(crossed):
+            back = back[back < crossed[0]]
+        rec = dict(mode="fwfs", raw_span_m=raw, steps=int(K), min_gap_m=float(gap.min()))
+        if len(back) == 0:
+            full = int(round(horizon / cfg.arc_step_m)) + 1
+            rec.update(kept=False, reason="crossed" if len(crossed) else "zone_not_ended" if K >= full else "stream_stopped")
+            return moved, rec
+        end = int(back[0])
+        mid = (A[:end + 1] + B[:end + 1]) / 2
+        e = B[:end + 1] - A[:end + 1]
+        e = e / np.maximum(np.linalg.norm(e, axis=1, keepdims=True), 1e-12)
+        cand = np.stack((mid - e * W / 2, mid + e * W / 2), 1)
+        ok = self.qualifies(cand, fields, supported)
+        w = int(np.argmin(gap[:end + 1]))
+        rec.update(zone_end_arc_m=float(end * cfg.arc_step_m), kept=bool(ok.all()), waist_arc_m=float(w * cfg.arc_step_m),
+                   waist_chord=np.round(cand[w], 4).tolist(), zone_chords=np.round(cand[::5], 4).tolist())   # diagnostics
+        if not ok.all():
+            rec.update(reason="chord_failed", first_fail_arc_m=float(int(np.argmin(ok)) * cfg.arc_step_m))
+            return moved, rec
+        m0 = pts.mean(0)
+        kept = np.stack((m0 - dv / raw * W / 2, m0 + dv / raw * W / 2))
+        return kept - fr["track"], rec
+
+    # ----- L: planning-only re-selection -----
+    def _forward_ok(self, cand, fr):
+        if not self.config.no_back:
+            return np.ones(len(cand), bool)
+        h = fr["heading"]
+        return (((cand - fr["track"][None]) @ h) >= -1e-9).all(1)
+
+    def _vecs(self, cand, fields):
+        return np.stack((fields[0](cand[:, 0]), fields[1](cand[:, 1])), 1)
+
+    def p_trigger(self, inward, pair):
+        cfg = self.config
+        low = [i for i in (0, 1) if inward[i] < cfg.inward_min_deg]
+        if low:
+            return min(low, key=lambda i: inward[i]), 1
+        if pair > cfg.pair_max_deg:
+            return int(np.argmin(inward)), 2
+        return None, None
+
+    def reselect(self, pts, end, fr, fields, supported):
+        """Turn the chord about its end `end` in planning only (left end index 1 clockwise, right end ccw) -> first
+        qualifying, forward candidate with beta_end > release and gamma < pair_max; None if none."""
+        cfg = self.config
+        sign = -1. if end == 1 else 1.
+        angs = np.arange(cfg.rotate_step_deg, cfg.spin_max_deg + 1e-9, cfg.rotate_step_deg)
+        pivot = pts[end]
+        cand = np.stack([pivot + _rot(pts - pivot, math.radians(sign * a)) for a in angs])
+        idx = np.flatnonzero(self._forward_ok(cand, fr))
+        idx = idx[self.qualifies(cand[idx], fields, supported)]
+        if len(idx) == 0:
+            return None, dict(candidates=0)
+        vec = self._vecs(cand[idx], fields)
+        best = None
+        for j, k in enumerate(idx):
+            inward, pair = self.end_angles(cand[k], vec[j])
+            if inward[end] > cfg.release_inward_deg and pair < cfg.pair_max_deg:
+                return cand[k], dict(candidates=len(idx), angle_deg=float(sign * angs[k]), inward_deg=inward, pair_deg=pair)
+            if best is None or inward[end] > best[1]:
+                best = (k, inward[end], pair)
+        return None, dict(candidates=len(idx), best_angle_deg=float(sign * angs[best[0]]), best_inward_deg=best[1],
+                          best_pair_deg=best[2])
+
+    def plan_layered(self, state, goal, fields, supported, history=None):
+        cfg = self.config
+        fr = self.frame(state, goal)
+        d = cfg.speed_m_s * cfg.period_s
+        rec = dict(width_m=fr["width"], twins=fr["twins"].tolist(), goal_distance_m=fr["length"], arc_m=d,
+                   track_points=fr["track"].tolist())
+        seed = self.seed(state, fr, fields, supported)
+        rec.update(scan_axis=fr["scan_axis"].tolist(), blend_t=fr["blend_t"])
+        if seed is not None:
+            pts = np.asarray(seed["points"], float)
+            seed_rec = dict(seed, points=seed["points"].tolist())
+            layer = dict(level=0, rules=[], body_still=False, complete=None)
+            if seed.get("shift", "none") != "none":
+                layer.update(level=1, rules=["shift_" + seed["shift"]], complete=True, body_still=True)
+            if cfg.span_keep and cfg.span_keep_mode == "ahead":
+                kept, srec = self.span_keep_chord(fr, seed, fields, supported)
+                if srec is not None:
+                    rec["span_keep"] = srec
+                if kept is not None:
+                    pts = kept
+                    layer["rules"].append("span_keep")
+            if cfg.rotate and cfg.rotate_rule == "pivot":
+                vecs = self._vecs(pts[None], fields)[0]
+                inward, pair = self.end_angles(pts, vecs)
+                end, crit = self.p_trigger(inward, pair)
+                layer.update(inward_deg=inward, pair_deg=pair)
+                if end is not None:
+                    new, info = self.reselect(pts, end, fr, fields, supported)
+                    stage = "pivot"
+                    if new is None and cfg.reselect_ahead_m > 0:
+                        s0 = float(seed["station_m"])
+                        for s in np.arange(s0 + cfg.station_step_m, s0 + cfg.reselect_ahead_m + 1e-9, cfg.station_step_m):
+                            c = self.centred(fr, s)
+                            if not (self._forward_ok(c[None], fr)[0] and self.qualifies(c[None], fields, supported)[0]):
+                                continue
+                            inw, pr = self.end_angles(c, self._vecs(c[None], fields)[0])
+                            e2, _ = self.p_trigger(inw, pr)
+                            if e2 is None:
+                                new, info, stage = c, dict(station_m=float(s), inward_deg=inw, pair_deg=pr), "ahead"
+                                break
+                            new, info2 = self.reselect(c, e2, fr, fields, supported)
+                            if new is not None:
+                                info, stage = dict(info2, station_m=float(s), end=e2), "ahead_pivot"
+                                break
+                    layer.update(level=1, body_still=True, complete=new is not None)
+                    layer["rules"].append(f"P{crit}")
+                    rec["reselect"] = dict(info, end=end, criterion=crit, stage=stage if new is not None else None)
+                    if new is not None:
+                        pts = new
+                    elif cfg.reselect_incomplete == "stop":
+                        rec.update(layer=layer, mode="none", failure="reselect_incomplete", seed=seed_rec, chord=pts.tolist())
+                        return None, rec
+            rec["layer"] = layer
+            previews = [self.integrate(pts[i], fields[i], cfg.preview_arc_m)[0].tolist() for i in range(2)]
+            moved, gaps = [], []
+            for i in range(2):
+                target, gap = self.track_target(fr["track"][i], pts[i], fields[i], d)
+                moved.append(target - fr["track"][i]); gaps.append(gap)
+            moved = np.array(moved)
+            turning = any(r.startswith("P") for r in layer["rules"])
+            if cfg.span_keep and cfg.span_keep_mode == "fwfs" and turning:
+                rec["span_keep"] = dict(mode="fwfs", skipped="turning")
+            elif cfg.span_keep and cfg.span_keep_mode in ("project", "width", "fwfs"):
+                keep = dict(project=self.project_span, width=self.width_keep, fwfs=self.fwfs_keep)[cfg.span_keep_mode]
+                moved, srec = keep(fr, moved, fields, supported)
+                if srec is not None:
+                    rec["span_keep"] = srec
+                    if srec["kept"]:
+                        layer["rules"].append("span_keep")
+            rec.update(mode="current", seed=seed_rec, chord=pts.tolist(), preview=previews, tip_to_chord_m=gaps)
+            return self._finish(state, fr, moved, rec)
+        if cfg.history_fallback and history is not None:
+            moved = []
+            for i in range(2):
+                field = history(i)
+                if field is None:
+                    break
+                path, ok = self.integrate(fr["track"][i], field, d)
+                if not ok:
+                    break
+                moved.append(path[-1] - path[0])
+            if len(moved) == 2:
+                rec.update(mode="history", layer=dict(level=0, rules=["history"], body_still=False, complete=None))
+                return self._finish(state, fr, np.array(moved), rec)
+        rec.update(mode="none", failure="no_seed")
+        return None, rec
+
     def plan(self, state, goal, fields, supported, history=None):
         cfg = self.config
+        if cfg.layered:
+            return self.plan_layered(state, goal, fields, supported, history)
         fr = self.frame(state, goal)
         d = cfg.speed_m_s * cfg.period_s
         rec = dict(width_m=fr["width"], twins=fr["twins"].tolist(), goal_distance_m=fr["length"], arc_m=d,
@@ -344,6 +631,12 @@ class ChordRulesTracker(PureFlowTracker):
         spin_rule = cfg.rotate and cfg.rotate_rule == "pivot"
         if seed is not None:
             pts = np.asarray(seed["points"], float)
+            if cfg.span_keep and cfg.span_keep_mode == "ahead":
+                kept, srec = self.span_keep_chord(fr, seed, fields, supported)
+                if srec is not None:
+                    rec["span_keep"] = srec
+                if kept is not None:
+                    pts = kept
             if cfg.rotate and cfg.rotate_rule == "midpoint":
                 pts, rot = self.turn(seed, fr, fields, supported)
                 rec["rotation"] = rot
@@ -367,8 +660,14 @@ class ChordRulesTracker(PureFlowTracker):
                         break
                     moved.append(path[-1] - path[0])
             if len(moved) == 2:
+                moved = np.array(moved)
+                if cfg.span_keep and cfg.span_keep_mode in ("project", "width"):
+                    keep = self.project_span if cfg.span_keep_mode == "project" else self.width_keep
+                    moved, srec = keep(fr, moved, fields, supported)
+                    if srec is not None:
+                        rec["span_keep"] = srec
                 rec.update(mode="current", seed=seed_rec, chord=pts.tolist(), preview=previews, tip_to_chord_m=gaps or None)
-                return self._finish(state, fr, np.array(moved), rec)
+                return self._finish(state, fr, moved, rec)
             rec["seed_integration_failed"] = True
         elif spin_rule and self.spin is not None:
             target, sp = self.spin_check(state, fr, None, None)

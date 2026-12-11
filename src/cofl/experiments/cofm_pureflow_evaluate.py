@@ -138,6 +138,8 @@ def episode(case, kind, model, args, folder, tracker, GEOMETRY=GEOMETRY):
     def env_clear(points):
         return clearance(world, points)
     state = AmbState(**case["initial_amb"]["state"])
+    if args.start_q is not None:        # 12-11 rule E: start from the given configuration (0 = equal), pose kept
+        state = AmbState(state.x, state.y, state.yaw, float(args.start_q))
     start = asdict(state)
     initial = clearance_report(GEOMETRY, state, env_clear)["clearance_lower_bound_m"]
     records, states, past = [], [state], []
@@ -265,6 +267,18 @@ def main():
     p.add_argument("--inward-min", type=float, default=20.); p.add_argument("--pair-max", type=float, default=30.)
     p.add_argument("--release-inward", type=float, default=70.)
     p.add_argument("--spin-max", type=float, default=90.); p.add_argument("--spin-cooldown", type=float, default=.10)
+    p.add_argument("--layered", action="store_true",
+                   help="12-11 rule L: level-1 criteria (shift, P) re-select in planning only; the body pure-tracks the final chord")
+    p.add_argument("--allow-back", action="store_true", help="rule L: allow re-selected chord ends behind the tracking points")
+    p.add_argument("--reselect-ahead", type=float, default=0., help="rule L: continue the P re-selection on chords up to this far ahead (m)")
+    p.add_argument("--reselect-incomplete", choices=["stop", "track"], default="stop",
+                   help="rule L: safe stop when the re-selection does not complete, or track the level-0 chord (variant)")
+    p.add_argument("--span-keep", action="store_true",
+                   help="12-11 rule S: keep the span with the centred chord one period arc ahead when the whole band qualifies")
+    p.add_argument("--span-keep-m", type=float, default=None, help="rule S look-ahead station (default: the period arc)")
+    p.add_argument("--span-keep-mode", choices=["ahead", "project", "width", "fwfs"], default="ahead",
+                   help="rule S: straight to the chord one arc ahead, or spread the tracked pair back to the span (variant)")
+    p.add_argument("--start-q", type=float, default=None, help="12-11 rule E: override the start q (0 = equal configuration)")
     p.add_argument("--decouple-13", action="store_true",
                    help="diagnostic: audit a hypothetical mechanism whose Arm1/3 keep length e0 (Arm2/4 unchanged)")
     p.add_argument("--arm13-length", type=float, default=None,
@@ -304,14 +318,16 @@ def main():
             chord_clear=not a.no_chord_clear, rotate=not a.no_rotate, a_min_deg=a.a_min, a_target_deg=a.a_target,
             pivot=a.pivot, rotate_rule=a.rotate_rule, track_point=a.track_point, inward_min_deg=a.inward_min,
             pair_max_deg=a.pair_max, release_inward_deg=a.release_inward, spin_max_deg=a.spin_max,
-            spin_cooldown_m=a.spin_cooldown))
+            spin_cooldown_m=a.spin_cooldown, layered=a.layered, no_back=not a.allow_back,
+            reselect_ahead_m=a.reselect_ahead, reselect_incomplete=a.reselect_incomplete, span_keep=a.span_keep, span_keep_m=a.span_keep_m,
+            span_keep_mode=a.span_keep_mode))
     else:
         tracker = PureFlowTracker(geometry, PureFlowConfig(history_fallback=not a.no_history_fallback, execution=a.execution))
     a.output.mkdir(parents=True, exist_ok=True)
     protocol = dict(cases=str(a.cases), cases_sha256=file_sha(a.cases), splits=sorted(splits), field=a.field,
                     checkpoint=str(a.checkpoint) if a.checkpoint else None,
                     checkpoint_sha256=file_sha(a.checkpoint) if a.checkpoint else None,
-                    tracker=asdict(tracker.config), planner=a.planner, geometry=asdict(geometry), support=a.support, decouple_13=a.decouple_13, arm13_length=a.arm13_length,
+                    tracker=asdict(tracker.config), planner=a.planner, geometry=asdict(geometry), support=a.support, start_q=a.start_q, decouple_13=a.decouple_13, arm13_length=a.arm13_length,
                     rules_source_sha256=file_sha(Path(__file__).parents[1] / "planning/chord_rules.py") if a.planner == "rules" else None,
                     teacher_clearance_m=a.teacher_clearance,
                     teacher_safety_band_m=a.teacher_safety_band, teacher_safety_weight=a.teacher_safety_weight, max_steps=a.max_steps, goal_tolerance_m=GOAL_TOL,

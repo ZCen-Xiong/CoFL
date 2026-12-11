@@ -171,3 +171,133 @@ def test_p2_pair_angle_turns_about_the_smaller_inward_end_and_caps():
     after = [r for _, r, _ in out[out.index(next(o for o in out if o[1] is rel)) + 1:]]
     assert after and after[0]["spin"].get("event") == "cooldown" and after[0]["mode"] == "current"
 
+
+
+# ----- user rules of 2026-12-11: layered planning (L) and span keep (S) -----
+LAYER = dict(NEW, layered=True, reselect_ahead_m=.8)
+
+
+def test_l_p1_reselects_in_planning_and_the_body_only_tracks_forward():
+    lean = [math.sin(math.radians(15)), -math.cos(math.radians(15))]       # left end: 15 deg from the inward chord
+    t = ChordRulesTracker(G, ChordRulesConfig(**LAYER))
+    s = state(0.)
+    t.reset(3.)
+    target, rec = t.plan(s, GOAL, [uniform(lean)] * 2, wide)
+    fr = t.frame(s, GOAL)
+    lay, rs = rec["layer"], rec["reselect"]
+    assert rec["mode"] == "current" and "spin" not in rec
+    assert lay["level"] == 1 and lay["body_still"] and lay["complete"] and lay["rules"] == ["P1"]
+    assert rs["end"] == 1 and rs["stage"] == "ahead_pivot" and rs["angle_deg"] < 0      # left end -> clockwise
+    chord = np.array(rec["chord"])
+    inward, pair = t.end_angles(chord, [np.array(lean)] * 2)
+    assert inward[1] > 70 and pair < 30
+    assert (((chord - fr["track"]) @ fr["heading"]) >= -1e-9).all()        # no chord end behind its vertex
+    disp = np.array(rec["tip_displacement"])
+    assert (np.linalg.norm(disp, axis=1) <= .04 + 1e-9).all() and ((disp @ fr["heading"]) >= 0).all()
+    # without the forward continuation nothing completes at station 0 (the other end would swing behind)
+    t0 = ChordRulesTracker(G, ChordRulesConfig(**dict(LAYER, reselect_ahead_m=0., reselect_incomplete="track")))
+    t0.reset(3.)
+    _, r0 = t0.plan(s, GOAL, [uniform(lean)] * 2, wide)
+    assert r0["layer"]["level"] == 1 and not r0["layer"]["complete"]
+    assert np.allclose(r0["chord"], fr["track"])                            # variant: level-0 chord is tracked
+    ts = ChordRulesTracker(G, ChordRulesConfig(**dict(LAYER, reselect_ahead_m=0.)))
+    ts.reset(3.)
+    stop, rs0 = ts.plan(s, GOAL, [uniform(lean)] * 2, wide)
+    assert stop is None and rs0["failure"] == "reselect_incomplete" and not rs0["layer"]["complete"]
+
+
+def test_l_shift_is_level_one_and_tracked():
+    blocked = lambda p: (p[:, 0] > .3) & (p[:, 0] < .9) & (p[:, 1] < -.15) & (p[:, 1] > -.6)
+    t = ChordRulesTracker(G, ChordRulesConfig(**dict(LAYER, rotate=False)))
+    s = state(0.)
+    t.reset(3.)
+    target, rec = t.plan(s, GOAL, [uniform([1, 0])] * 2, cone(blocked))
+    assert rec["mode"] == "current"
+    if rec["seed"]["shift"] != "none":
+        assert rec["layer"]["level"] == 1 and rec["layer"]["rules"][0].startswith("shift_")
+    else:
+        assert rec["layer"]["level"] == 0
+
+
+def converge(deg):
+    a = math.radians(deg)
+    return [uniform([math.cos(a), math.sin(a)]), uniform([math.cos(a), -math.sin(a)])]    # right end -> left, left -> right
+
+
+def test_s_span_is_kept_while_the_band_ahead_qualifies():
+    s = state(0.)
+    for layered in (False, True):
+        base = dict(NEW, rotate=False, layered=layered)
+        t = ChordRulesTracker(G, ChordRulesConfig(**base))
+        t.reset(3.)
+        _, r0 = t.plan(s, GOAL, converge(10), wide)                            # chord at the vertices: streamlines shrink
+        assert r0["moved_span_m"] < r0["width_m"] - 1e-3
+        k = ChordRulesTracker(G, ChordRulesConfig(**dict(base, span_keep=True)))
+        k.reset(3.)
+        target, r1 = k.plan(s, GOAL, converge(10), wide)
+        assert r1["span_keep"]["kept"] and abs(r1["moved_span_m"] - r1["width_m"]) < 1e-9
+        assert np.allclose([target.x, target.y, target.yaw, target.q], [s.x + .04, s.y, s.yaw, s.q])
+        # an unsupported strip 2-3 cm ahead: no undeformed chord, the span may shrink
+        x0 = t.frame(s, GOAL)["track"][0][0]
+        gap = lambda p: ~((np.atleast_2d(p)[:, 0] > x0 + .02) & (np.atleast_2d(p)[:, 0] < x0 + .03))
+        k.reset(3.)
+        _, r2 = k.plan(s, GOAL, converge(10), gap)
+        assert not r2["span_keep"]["kept"] and r2["moved_span_m"] < r2["width_m"] - 1e-3
+
+
+def test_s_project_variant_spreads_the_tracked_pair_back_to_the_span():
+    s = state(0.)
+    for layered in (False, True):
+        t = ChordRulesTracker(G, ChordRulesConfig(**dict(NEW, rotate=False, layered=layered, span_keep=True,
+                                                          span_keep_mode="project")))
+        t.reset(3.)
+        _, r = t.plan(s, GOAL, converge(10), wide)
+        raw = r["span_keep"]["raw_span_m"]
+        assert raw < r["width_m"] - 1e-3 and r["span_keep"]["kept"] and abs(r["moved_span_m"] - r["width_m"]) < 1e-9
+        mid = np.mean(r["moved_tips"], 0)
+        assert mid[0] > t.frame(s, GOAL)["origin"][0] and abs(mid[1]) < 1e-9          # midpoint follows the flow
+        _, r2 = t.plan(s, GOAL, [uniform([1, 0])] * 2, wide)                           # parallel flow: nothing to keep
+        assert "span_keep" not in r2
+
+
+def test_s_width_keeps_the_span_while_a_w_wide_chord_lies_ahead():
+    s = state(0.)
+    t = ChordRulesTracker(G, ChordRulesConfig(**dict(NEW, rotate=False, layered=True, span_keep=True,
+                                                      span_keep_mode="width")))
+    t.reset(3.)
+    _, r = t.plan(s, GOAL, converge(10), wide)
+    assert r["span_keep"]["kept"] and abs(r["moved_span_m"] - r["width_m"]) < 1e-9
+    # every W-wide chord ahead is unsupported (only a narrow strip around the axis is visible): shrink
+    narrow = lambda p: np.abs(np.atleast_2d(p)[:, 1]) < .2
+    t.reset(3.)
+    _, r2 = t.plan(s, GOAL, converge(10), narrow)
+    if r2.get("span_keep") is not None:
+        assert not r2["span_keep"]["kept"]
+
+
+def test_fwfs_keeps_the_span_only_if_a_w_wide_chord_runs_through_the_convergence_zone():
+    s = state(0.)
+    t = ChordRulesTracker(G, ChordRulesConfig(**dict(NEW, rotate=False, layered=True, span_keep=True,
+                                                      span_keep_mode="fwfs")))
+    xc = t.frame(s, GOAL)["track"][0][0] + .3
+    a = math.radians(10)
+    def pinch(sign):          # converge before xc, diverge after: the streamline gap comes back to W
+        def f(p):
+            p = np.atleast_2d(p)
+            k = np.where(p[:, 0] < xc, sign, -sign) * math.sin(a)
+            return np.stack((np.full(len(p), math.cos(a)), k), 1)
+        return f
+    fields = [pinch(1.), pinch(-1.)]
+    t.reset(3.)
+    _, r = t.plan(s, GOAL, fields, wide)
+    assert r["span_keep"]["mode"] == "fwfs" and r["span_keep"]["kept"] and abs(r["moved_span_m"] - r["width_m"]) < 1e-9
+    # a narrow gap at the waist: the W-wide chord fails there, so the pair converges
+    door = lambda p: ~((np.abs(np.atleast_2d(p)[:, 0] - xc) < .05) & (np.abs(np.atleast_2d(p)[:, 1]) > .3))
+    t.reset(3.)
+    _, r2 = t.plan(s, GOAL, fields, door)
+    assert not r2["span_keep"]["kept"] and r2["span_keep"]["reason"] == "chord_failed"
+    assert r2["moved_span_m"] < r2["width_m"] - 1e-3
+    # streamlines that never separate again: no end of the zone, the pair converges
+    t.reset(3.)
+    _, r3 = t.plan(s, GOAL, converge(10), wide)
+    assert not r3["span_keep"]["kept"]

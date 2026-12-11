@@ -182,6 +182,7 @@ python -m cofl.experiments.cofm_transverse_report --root <运行目录> \
 
 | 日期 | 研究目录 | 结论（整机穿口并到达，冻结 100 条） | 入口 |
 | --- | --- | --- | --- |
+| 12-11 | `layered-20261211` | 弦线规则（12-09 R0–R5＋12-10 K/P＋历史帧支持）上的规划分层 L：P 与平移只在规划里重选，机体只纯跟踪。当前最好 G8H-0＝L＋只用 P 判据 1＋重选未完成时跟踪第 0 层＋q = 0 起步：train+validation 规则 AE 97 条安全到达 teacher 57、12080417 54（G5H 起点规则 A 49 / 48）；三种保持跨度规则均变差、已取消；未用 test | [report](../artifacts/cof-m/layered-20261211/report.md) |
 | 12-08 | `turnlearn-20261208` | 网络内部加俯视几何分支（`CofMBEVPolicy`，同一帧深度确定性抬升到俯视网格，接口仍是单帧 RGB-D＋数值目标＋查询点）＋新训练器 `cofm_turn_train`：验证房屋拐弯塌缩 0.415 / 0.348（热启动 0.999 / 1.0），按写定判据学会拐弯；原结构同训练器不行。纯流场 dev：门洞安全到达 11/73 对热启动 5/73（+6/−0，均在训练房屋），clutter 12/40 对 10/40，0.8 m 迁移 12/40 对 19/40 变差；未用 test | [report](../artifacts/cof-m/turnlearn-20261208/report.md) |
 | 12-07 | `flowturn-20261207` | 纯流场跟随（无整机检查，`cofm_pureflow_evaluate`）：dev 上 teacher 门洞 1/73、clutter 8/40，不是整机上界（前旋翼与圆盘不受两点场约束）；7 个训练变体均未学会拐弯（验证塌缩 0.82–1.0），可学性 75–79%、容量足够；C4 预注册 test（第 16–19 次）0.2 m 25/75 对 23/75，0.8 m 39/75 对 31/75（集中于一屋）；换种子（C4s2）dev 闭环收益未复现，续训（C4L）离线更好、闭环更差，两端点流向分歧随拐弯增加 | [report](../artifacts/cof-m/flowturn-20261207/report.md) |
 | 12-04 | `chord-flow-20261204` | L/R 双场、开放回看、弦线连续流场、连通走廊＋1 cm 余量：25/100，test 5/27；双终端目标无增益；teacher 同规则 28/100 | [README](../artifacts/cof-m/chord-flow-20261204/README.md) |
