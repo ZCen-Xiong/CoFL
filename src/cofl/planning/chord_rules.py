@@ -117,6 +117,11 @@ class ChordRulesConfig(PureFlowConfig):
                                         # "width": see width_keep (user rule of 2026-12-11 evening)
                                         # "fwfs": 定宽前搜 fixed-width forward search, see fwfs_keep (user rule, 12-11 night)
     fwfs_end_tol_m: float = .01         # fwfs: the convergence zone ends where the streamline gap is back to W - tol
+    # improve-20261212 named variant (default "blend" = R1 unchanged): "flow" takes the R1 scan direction from the
+    # fields: u = unit(midpoint of the two tracking points' own streamline points at arc scan_look_m - their midpoint);
+    # if either streamline cannot be integrated that far the R1 blend is used (recorded scan_source)
+    scan_mode: str = "blend"
+    scan_look_m: float = .5
 
 
 def _rot(v, ang):
@@ -171,7 +176,7 @@ class ChordRulesTracker(PureFlowTracker):
         return target, rec
 
     # ----- R1 -----
-    def scan(self, state, fr):
+    def scan(self, state, fr, fields=None):
         g = fr["axis"]
         h = self.geometry.arm_axes(state)[0]
         t = 1.
@@ -182,6 +187,18 @@ class ChordRulesTracker(PureFlowTracker):
         if np.linalg.norm(u) < 1e-6:
             u = g
         u = u / np.linalg.norm(u)
+        fr["scan_source"] = "blend"
+        if self.config.scan_mode == "flow" and fields is not None:
+            ends = []
+            for i in range(2):
+                path, ok = self.integrate(fr["track"][i], fields[i], self.config.scan_look_m)
+                if ok and np.linalg.norm(path[-1] - path[0]) > .5 * self.config.scan_look_m:
+                    ends.append(path[-1])
+            if len(ends) == 2:
+                v = (ends[0] + ends[1]) / 2 - fr["track"].mean(0)
+                if np.linalg.norm(v) > 1e-6:
+                    u = v / np.linalg.norm(v)
+                    fr["scan_source"] = "flow"
         n = np.array([-u[1], u[0]])
         side = np.sign((fr["track"] - fr["origin"]) @ n)
         if side[0] == side[1]:
@@ -211,7 +228,7 @@ class ChordRulesTracker(PureFlowTracker):
 
     def seed(self, state, fr, fields, supported):
         cfg = self.config
-        u, n, side, t = self.scan(state, fr)
+        u, n, side, t = self.scan(state, fr, fields)
         fr.update(scan_axis=u, scan_normal=n, scan_side=side, blend_t=t)
         half = fr["width"] / 2
         stations = np.arange(0., fr["length"] + 1e-9, cfg.station_step_m)
@@ -538,7 +555,7 @@ class ChordRulesTracker(PureFlowTracker):
         rec = dict(width_m=fr["width"], twins=fr["twins"].tolist(), goal_distance_m=fr["length"], arc_m=d,
                    track_points=fr["track"].tolist())
         seed = self.seed(state, fr, fields, supported)
-        rec.update(scan_axis=fr["scan_axis"].tolist(), blend_t=fr["blend_t"])
+        rec.update(scan_axis=fr["scan_axis"].tolist(), blend_t=fr["blend_t"], scan_source=fr.get("scan_source"))
         if seed is not None:
             pts = np.asarray(seed["points"], float)
             seed_rec = dict(seed, points=seed["points"].tolist())

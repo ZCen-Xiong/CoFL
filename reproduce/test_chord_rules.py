@@ -301,3 +301,22 @@ def test_fwfs_keeps_the_span_only_if_a_w_wide_chord_runs_through_the_convergence
     t.reset(3.)
     _, r3 = t.plan(s, GOAL, converge(10), wide)
     assert not r3["span_keep"]["kept"]
+
+
+def test_1212_flow_scan_direction_follows_the_streamlines():
+    """improve-20261212 variant scan_mode="flow": u from the two streamline points ahead; blend when they stop."""
+    t = ChordRulesTracker(G, ChordRulesConfig(track_point="corner", scan_mode="flow", scan_look_m=.5))
+    s = state(0.)
+    t.reset(3.)
+    fr = t.frame(s, GOAL)
+    d = np.array([1., 1.]) / math.sqrt(2)
+    u, *_ = t.scan(s, fr, [uniform(d), uniform(d)])
+    assert fr["scan_source"] == "flow" and np.allclose(u, d)
+    fr = t.frame(s, GOAL)
+    u, *_ = t.scan(s, fr, [uniform(d), lambda p: np.full((len(np.atleast_2d(p)), 2), np.nan)])
+    assert fr["scan_source"] == "blend" and np.allclose(u, [1., 0.])
+    t0 = ChordRulesTracker(G, ChordRulesConfig(track_point="corner"))      # default: R1 unchanged
+    t0.reset(3.)
+    fr = t0.frame(s, GOAL)
+    u, *_ = t0.scan(s, fr, [uniform(d), uniform(d)])
+    assert fr["scan_source"] == "blend" and np.allclose(u, [1., 0.])

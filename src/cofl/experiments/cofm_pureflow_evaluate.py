@@ -74,9 +74,22 @@ class Fields:
 
         def supported(points):
             return mask_query(np.atleast_2d(points), pose, yaw, frame)
+        if self.kind == "net" and getattr(self, "defined_head", None) is not None:
+            return defined_field(self.model, self.defined_head, self.defined_threshold, pose, yaw, frame, goal, self.device)
         if self.kind == "net":
             field = frozen_field(self.model, pose, yaw, frame, goal, self.device)
             return lambda p: field(np.atleast_2d(p))
+        if self.kind == "net_tmask":
+            # improve-20261212 DIAGNOSTIC ORACLE (not deployable, uses the truth map): network values, undefined
+            # wherever the teacher toward the same goal is undefined (obstacle band / unreachable)
+            field = frozen_field(self.model, pose, yaw, frame, goal, self.device)
+            truth = self.teacher(goal)
+
+            def f(p):
+                p = np.atleast_2d(p)
+                v = field(p)
+                return np.where(np.isfinite(truth(p)).all(1, keepdims=True), v, np.nan)
+            return f
         if self.kind == "goaldir":
             def f(p):
                 p = np.atleast_2d(p)
@@ -94,6 +107,54 @@ class Fields:
         raise ValueError(self.kind)
 
 
+def defined_field(model, head, threshold, pose, yaw, frame, goal, device):
+    """improve-20261212: the network field (vectors identical to frozen_field) left undefined where the learned
+    definedness head (cofm_defined_train) gives P(teacher defined) < threshold. Same query support as frozen_field."""
+    import torch
+    from cofl.experiments.cofm_defined_train import query_features
+    from cofl.runtime.temporal_field import polar_queries, rotation, world_vectors
+    rgb, depth, valid = frame
+    cache = {}
+
+    bev_head = getattr(head, "kind", "mlp") == "bev"
+
+    def context():
+        if "c" not in cache:
+            r = torch.as_tensor(rgb.copy(), device=device).permute(2, 0, 1)[None].float() / 255
+            d = torch.as_tensor(depth, device=device)[None, None]
+            v = torch.as_tensor(valid, device=device, dtype=torch.bool)[None, None]
+            g = torch.as_tensor((goal - pose.xy) @ rotation(yaw), device=device, dtype=torch.float32)[None]
+            with torch.inference_mode():
+                if bev_head:
+                    from cofl.experiments.cofm_defined_train import encode_parts
+                    ctx, maps0, depth_m = encode_parts(model, r, d.float(), g, v)
+                    cache["c"] = model.decoder.prepare_context(ctx)
+                    cache["b"] = head.bev_map(model, maps0, depth_m, g)
+                else:
+                    cache["c"] = model.decoder.prepare_context(model.encode(rgb=r, depth=d, valid_mask=v, goal_ego=g))
+        return cache["c"]
+
+    def f(points):
+        points = np.atleast_2d(points)
+        values = np.full((len(points), 2), np.nan)
+        vis = mask_query(points, pose, yaw, frame)
+        if vis.any():
+            q = torch.as_tensor(polar_queries(points[vis], pose.xy, yaw).astype(np.float32), device=device)[None]
+            vec, keep = [], []
+            with torch.inference_mode():
+                for k in q.split(4096, dim=1):
+                    feats = query_features(model.decoder, k, context())
+                    d = model.decoder
+                    vec.append((torch.nn.functional.normalize(d.dir_head(feats), dim=-1, eps=1e-08) * d.mag_head(feats))[0].cpu().numpy())
+                    lg = head(model, feats, k, cache["b"]) if bev_head else head(feats)
+                    keep.append((torch.sigmoid(lg)[0] >= threshold).cpu().numpy())
+            v = world_vectors(np.concatenate(vec), yaw)
+            v[~np.concatenate(keep)] = np.nan
+            values[vis] = v
+        return values
+    return f
+
+
 class DecoupledGeometry(AmbGeometry):
     """Diagnostic mechanism (not the real AMB): Arm1/3 stay at e0 while Arm2/4 follow e0 - q. Only the audit changes;
     the planner and the inverse geometry use Arm2/4 alone, so planning is identical."""
@@ -106,9 +167,16 @@ class DecoupledGeometry(AmbGeometry):
         return np.array([a13, self.e0_m - q, a13, self.e0_m - q])
 
 
-def history_field(fields, past, goal):
-    """Newest earlier frame whose query support holds the point (open look-back)."""
+def history_field(fields, past, goal, fuse=1, agree=0.):
+    """Newest earlier frame whose query support holds the point (open look-back).
+
+    1212 variants (improve-20261212, default off = unchanged): fuse = K > 1 averages the unit vectors of the K newest
+    frames whose support holds the point (magnitude of the newest); agree = R > 0 leaves a point undefined where at
+    least two such frames are fused and their mean resultant length is below R (the frames disagree on the direction).
+    Both use only the field values and their support, nothing about the body."""
     built = [(SimpleNamespace(xy=s.xy), y, f, fields.make(s, y, f, goal)) for s, y, f in reversed(past)]
+    if fuse > 1 or agree > 0:
+        return _fused(built, max(int(fuse), 1), float(agree))
 
     def f(p):
         p = np.atleast_2d(p)
@@ -125,6 +193,40 @@ def history_field(fields, past, goal):
     return f
 
 
+def _fused(built, fuse, agree):
+    def f(p):
+        p = np.atleast_2d(p)
+        acc, cnt = np.zeros((len(p), 2)), np.zeros(len(p), int)
+        mag = np.full(len(p), np.nan)
+        for pose, yaw, frame, fld in built:
+            todo = cnt < fuse
+            if not todo.any():
+                break
+            sup = todo & mask_query(p, pose, yaw, frame)
+            if not sup.any():
+                continue
+            idx = np.flatnonzero(sup)
+            v = fld(p[idx])
+            n = np.linalg.norm(v, axis=1)
+            ok = np.isfinite(v).all(1) & (n > 1e-9)
+            idx, v, n = idx[ok], v[ok], n[ok]
+            first = cnt[idx] == 0
+            mag[idx[first]] = n[first]
+            acc[idx] += v / n[:, None]
+            cnt[idx] += 1
+        out = np.full((len(p), 2), np.nan)
+        has = cnt > 0
+        mean = acc[has] / cnt[has, None]
+        r = np.linalg.norm(mean, axis=1)
+        keep = r > 1e-9
+        if agree > 0:
+            keep &= (cnt[has] < 2) | (r >= agree)
+        rows = np.flatnonzero(has)[keep]
+        out[rows] = mean[keep] / r[keep, None] * mag[rows, None]
+        return out
+    return f
+
+
 def episode(case, kind, model, args, folder, tracker, GEOMETRY=GEOMETRY):
     goal = np.asarray(case["goal"], float)
     meta = read(case["scene_manifest"])
@@ -134,6 +236,7 @@ def episode(case, kind, model, args, folder, tracker, GEOMETRY=GEOMETRY):
     set_sensing_geometry(camera, *band, support_plane_m=plane)
     world = matched_world(case)
     fields = Fields(kind, world, model, args.device, args.teacher_clearance, (args.teacher_safety_band, args.teacher_safety_weight))
+    fields.defined_head, fields.defined_threshold = getattr(args, "head_module", None), args.defined_threshold
 
     def env_clear(points):
         return clearance(world, points)
@@ -189,7 +292,7 @@ def episode(case, kind, model, args, folder, tracker, GEOMETRY=GEOMETRY):
                         return mask_query(np.atleast_2d(p), pose, yaw, frame)
                     hist = past[-tracker.config.history_frames:] + [(state, yaw, frame)]
                     if args.support == "history":     # diagnostic: newest frame (current first) that supports the point
-                        flds = [history_field(fields, hist, fr["twins"][i]) for i in range(2)]
+                        flds = [history_field(fields, hist, fr["twins"][i], args.history_fuse, args.history_agree) for i in range(2)]
                         hp = [(SimpleNamespace(xy=s_.xy), y_, f_) for s_, y_, f_ in hist]
 
                         def supported(p, hp=hp):
@@ -199,7 +302,7 @@ def episode(case, kind, model, args, folder, tracker, GEOMETRY=GEOMETRY):
                                 ok |= mask_query(p, pose_, yaw_, frame_)
                             return ok
                     target, plan = tracker.plan(state, goal, flds, supported,
-                                                history=lambda i: history_field(fields, hist, fr["twins"][i]))
+                                                history=lambda i: history_field(fields, hist, fr["twins"][i], args.history_fuse, args.history_agree))
                     row["plan"] = plan
                     past.append((state, yaw, frame))
                     if target is None:
@@ -243,7 +346,7 @@ def main():
     p.add_argument("--cases", type=Path, required=True)
     p.add_argument("--split", default="train,validation")
     p.add_argument("--ids", default="", help="comma-separated case ids (optional subset)")
-    p.add_argument("--field", choices=["net", "goaldir", "teacher"], required=True)
+    p.add_argument("--field", choices=["net", "goaldir", "teacher", "net_tmask"], required=True)   # net_tmask: 1212 diagnostic oracle
     p.add_argument("--checkpoint", type=Path)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--shard", default="0/1")
@@ -276,6 +379,9 @@ def main():
     p.add_argument("--span-keep", action="store_true",
                    help="12-11 rule S: keep the span with the centred chord one period arc ahead when the whole band qualifies")
     p.add_argument("--span-keep-m", type=float, default=None, help="rule S look-ahead station (default: the period arc)")
+    p.add_argument("--scan-mode", choices=["blend", "flow"], default="blend",
+                   help="1212 variant: R1 scan direction from the R1 blend (default) or from the two streamlines ahead")
+    p.add_argument("--scan-look", type=float, default=.5, help="1212 --scan-mode flow: streamline arc in m")
     p.add_argument("--span-keep-mode", choices=["ahead", "project", "width", "fwfs"], default="ahead",
                    help="rule S: straight to the chord one arc ahead, or spread the tracked pair back to the span (variant)")
     p.add_argument("--start-q", type=float, default=None, help="12-11 rule E: override the start q (0 = equal configuration)")
@@ -288,6 +394,13 @@ def main():
     p.add_argument("--teacher-clearance", type=float, default=.02, help="teacher field only (privileged oracle)")
     p.add_argument("--teacher-safety-band", type=float, default=.02,
                    help="teacher field only: PointTeacher safety band in m (default = dataset labels; 0.5 = CoFL-S 20 cells)")
+    p.add_argument("--defined-head", type=Path, default=None,
+                   help="1212: definedness head (cofm_defined_train) for --field net; undefined where P < threshold")
+    p.add_argument("--defined-threshold", type=float, default=.5)
+    p.add_argument("--history-fuse", type=int, default=1,
+                   help="1212 variant, --support history only: average the unit vectors of the K newest supporting frames")
+    p.add_argument("--history-agree", type=float, default=0.,
+                   help="1212 variant: undefined where >= 2 fused frames have mean resultant length below this (0 = off)")
     p.add_argument("--teacher-safety-weight", type=float, default=5., help="teacher field only: safety cost slope per cell")
     p.add_argument("--deadline", required=True)
     a = p.parse_args()
@@ -304,9 +417,15 @@ def main():
     k, n = map(int, a.shard.split("/"))
     cases = cases[k::n]
     model = None
-    if a.field == "net":
+    if a.field in ("net", "net_tmask"):
         from cofl.models.cofm import CofMPolicy
         model = CofMPolicy.load(a.checkpoint).to(a.device).eval()
+    a.head_module = None
+    if a.defined_head is not None:
+        from cofl.experiments.cofm_defined_train import load_head
+        a.head_module, hd = load_head(a.defined_head, a.device, base=model)
+        if a.checkpoint is None or file_sha(a.checkpoint) != hd["base_policy_sha256"]:
+            raise SystemExit("--defined-head was trained on a different policy than --checkpoint")
     geometry = GEOMETRY if a.rotor_radius is None else replace(GEOMETRY, rotor_radius_13_m=a.rotor_radius,
                                                                  rotor_radius_24_m=a.rotor_radius)
     if a.decouple_13 or a.arm13_length is not None:
@@ -320,14 +439,14 @@ def main():
             pair_max_deg=a.pair_max, release_inward_deg=a.release_inward, spin_max_deg=a.spin_max,
             spin_cooldown_m=a.spin_cooldown, layered=a.layered, no_back=not a.allow_back,
             reselect_ahead_m=a.reselect_ahead, reselect_incomplete=a.reselect_incomplete, span_keep=a.span_keep, span_keep_m=a.span_keep_m,
-            span_keep_mode=a.span_keep_mode))
+            span_keep_mode=a.span_keep_mode, scan_mode=a.scan_mode, scan_look_m=a.scan_look))
     else:
         tracker = PureFlowTracker(geometry, PureFlowConfig(history_fallback=not a.no_history_fallback, execution=a.execution))
     a.output.mkdir(parents=True, exist_ok=True)
     protocol = dict(cases=str(a.cases), cases_sha256=file_sha(a.cases), splits=sorted(splits), field=a.field,
                     checkpoint=str(a.checkpoint) if a.checkpoint else None,
                     checkpoint_sha256=file_sha(a.checkpoint) if a.checkpoint else None,
-                    tracker=asdict(tracker.config), planner=a.planner, geometry=asdict(geometry), support=a.support, start_q=a.start_q, decouple_13=a.decouple_13, arm13_length=a.arm13_length,
+                    tracker=asdict(tracker.config), planner=a.planner, geometry=asdict(geometry), support=a.support, defined_head=str(a.defined_head) if a.defined_head else None, defined_head_sha256=file_sha(a.defined_head) if a.defined_head else None, defined_threshold=a.defined_threshold if a.defined_head else None, history_fuse=a.history_fuse, history_agree=a.history_agree, start_q=a.start_q, decouple_13=a.decouple_13, arm13_length=a.arm13_length,
                     rules_source_sha256=file_sha(Path(__file__).parents[1] / "planning/chord_rules.py") if a.planner == "rules" else None,
                     teacher_clearance_m=a.teacher_clearance,
                     teacher_safety_band_m=a.teacher_safety_band, teacher_safety_weight=a.teacher_safety_weight, max_steps=a.max_steps, goal_tolerance_m=GOAL_TOL,
